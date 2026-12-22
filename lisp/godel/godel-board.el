@@ -656,9 +656,10 @@ Asks for the model and effort, defaulting to the current ones."
          (entry (godel-models-find model))
          (effort (completing-read "Effort: " (godel-models-efforts entry) nil t nil nil
                                   (or (plist-get task :effort) godel-default-effort)))
-         ;; Resume if the session ever started (it has a transcript);
-         ;; reusing the ID for a fresh start would be rejected.
-         (resume (plist-get task :transcript)))
+         ;; Resume if the conversation was saved; reusing the ID for a fresh
+         ;; start would be rejected.  A session stopped before its first
+         ;; message has no conversation, and resuming it would fail.
+         (resume (godel-task-has-conversation-p task)))
     (when (or (not (godel-agent-live-p task))
               (y-or-n-p (format "Stop %s's running session and restart it? " id)))
       (godel-agent-stop task)

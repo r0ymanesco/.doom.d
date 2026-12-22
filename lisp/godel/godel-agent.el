@@ -346,13 +346,13 @@ Resumed sessions don't report a model, so their processes are checked."
 
 (defun godel-agent-resumable-p (task)
   "Non-nil if TASK's session isn't running but can be resumed.
-It must have started before (it has a transcript), its worktree must
-exist, and it mustn't be starting already or flagged as a model mismatch
-\(which needs a deliberate restart).  Uses the task's current data, not
-the (possibly stale) plist passed in."
+It must have a saved conversation (`godel-task-has-conversation-p'), its
+worktree must exist, and it mustn't be starting already or flagged as a
+model mismatch \(which needs a deliberate restart).  Uses the task's
+current data, not the (possibly stale) plist passed in."
   (setq task (or (godel-task-get (plist-get task :id)) task))
   (and (not (godel-agent-starting-p task))
-       (plist-get task :transcript)
+       (godel-task-has-conversation-p task)
        (plist-get task :session-id)
        (not (memq (plist-get task :state) '(setting-up model-mismatch)))
        (file-directory-p (plist-get task :worktree))

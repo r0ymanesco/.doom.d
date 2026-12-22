@@ -166,6 +166,15 @@ won't ever finish: it has failed, and `v r' must not refuse for good."
   (cl-find session-id (hash-table-values godel-task--tasks)
            :key (lambda (task) (plist-get task :session-id)) :test #'equal))
 
+(defun godel-task-has-conversation-p (task)
+  "Non-nil if TASK's Claude session has a saved conversation to resume.
+The SessionStart hook reports the transcript's path before Claude writes
+the file, which it does only once a message has been exchanged.  A session
+stopped before that (e.g. on a model mismatch) leaves a path but no file,
+and `claude --resume' on it exits with \"No conversation found\"."
+  (when-let* ((transcript (plist-get task :transcript)))
+    (file-exists-p transcript)))
+
 (defun godel-task-by-slug (slug)
   "Return the task with SLUG (also its Doom workspace name), or nil."
   (and slug (cl-find slug (hash-table-values godel-task--tasks)

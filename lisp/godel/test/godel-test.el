@@ -820,14 +820,21 @@ the real session as a mismatch."
         (should (eq (if (consp f1) (car f1) f1) 'godel-state-needs-attention))
         (should (eq (if (consp f2) (car f2) f2) 'godel-state-working))))))
 
+(defun godel-test-saved-transcript (tmp)
+  "Write the transcript file Claude leaves once a message has been exchanged.
+Return its path in TMP."
+  (let ((path (expand-file-name "t.jsonl" tmp)))
+    (with-temp-file path (insert "{}\n"))
+    path))
+
 (defun godel-test-started-task (tmp state)
-  "A task in TMP whose session has started before, now in STATE."
+  "A task in TMP whose session has started and saved a conversation, now in STATE."
   (let* ((repo (godel-test-repo (expand-file-name "repo" tmp)))
          (task (godel-task-create :title "r" :repo repo :base "main" :model "notdiamond[1m]"
                                   :session-id "sid-r")))
     (make-directory (plist-get task :worktree) t)
     (godel-task-update (plist-get task :id) :state state
-                       :transcript (expand-file-name "t.jsonl" tmp))))
+                       :transcript (godel-test-saved-transcript tmp))))
 
 (ert-deftest godel-test-resumable ()
   (godel-test-with-env
@@ -838,6 +845,10 @@ the real session as a mismatch."
         (godel-task-update id :state state)
         (should-not (godel-agent-resumable-p task)))
       (godel-task-update id :state 'idle :transcript nil)
+      (should-not (godel-agent-resumable-p task))
+      ;; A path with no file behind it: the session was stopped before its
+      ;; first message, so there is no conversation to resume.
+      (godel-task-update id :transcript (expand-file-name "never-written.jsonl" tmp))
       (should-not (godel-agent-resumable-p task))
       (godel-task-update id :transcript (expand-file-name "t.jsonl" tmp))
       (should (godel-agent-resumable-p task))
@@ -913,6 +924,28 @@ instance-name prompt bug): it waits for the first and gets its buffer."
                   ((symbol-function 'godel-agent-start) (lambda (&rest _) (error "Must not start"))))
           (should-error (godel-board-restart) :type 'user-error)))
       (remhash (plist-get task :id) godel-agent--starting))))
+
+(ert-deftest godel-test-restart-resumes-only-a-saved-conversation ()
+  "R resumes a session that saved a conversation, but starts a fresh one
+when it was stopped before its first message (its transcript path has no
+file, and `claude --resume' on it exits at once)."
+  (godel-test-with-env
+    (let* ((task (godel-test-started-task tmp 'model-mismatch))
+           (id (plist-get task :id))
+           resume-args)
+      (cl-letf (((symbol-function 'godel-board--task) (lambda () (godel-task-get id)))
+                ((symbol-function 'godel-new--read-model) (lambda (&rest _) "notdiamond[1m]"))
+                ((symbol-function 'completing-read) (lambda (&rest _) "low"))
+                ((symbol-function 'godel-agent-live-p) #'ignore)
+                ((symbol-function 'godel-agent-stop) #'ignore)
+                ((symbol-function 'godel-agent-start)
+                 (lambda (_task &optional resume _on-launch) (push resume resume-args)))
+                ((symbol-function 'run-with-timer)
+                 (lambda (_secs _repeat fn &rest args) (apply fn args))))
+        (godel-board-restart)
+        (godel-task-update id :transcript (expand-file-name "never-written.jsonl" tmp))
+        (godel-board-restart))
+      (should (equal (reverse resume-args) '(t nil))))))
 
 (ert-deftest godel-test-restart-asks-effort-for-router ()
   "R asks for effort on Not Diamond too: the task's, else the default."
@@ -1369,8 +1402,20 @@ Not even one Emacs inherited: the wrapper would drop --model for it."
   "A review task whose author's session has started, with PROPS."
   (let* ((task (godel-test-review-task tmp))
          (id (plist-get task :id)))
-    (apply #'godel-task-update id :transcript (expand-file-name "t.jsonl" tmp)
+    (apply #'godel-task-update id :transcript (godel-test-saved-transcript tmp)
            :session-id "author-sid" props)))
+
+(ert-deftest godel-test-author-session-needs-saved-conversation ()
+  "A walkthrough asks the author only if its conversation was saved."
+  (godel-test-with-env
+    (let* ((task (godel-test-briefed-task tmp))
+           (id (plist-get task :id))
+           (godel-reviewer-ask-author t))
+      (should (godel-reviewer--author-session-p (godel-task-get id)))
+      (godel-task-update id :transcript (expand-file-name "never-written.jsonl" tmp))
+      (should-not (godel-reviewer--author-session-p (godel-task-get id)))
+      (godel-task-update id :transcript nil)
+      (should-not (godel-reviewer--author-session-p (godel-task-get id))))))
 
 (ert-deftest godel-test-parse-briefing ()
   (should (equal (godel-reviewer-parse-briefing (godel-test-briefing-output "  the briefing\n"))
@@ -2422,7 +2467,7 @@ so `v r' isn't refused for good."
                  (lambda (_program args callback &optional input env)
                    (setq ran (list :args args :input input :env env))
                    (funcall callback 0 "{\"type\":\"result\",\"is_error\":false,\"result\":\"<commit>c</commit>\"}"))))
-        (godel-task-update id :session-id "sid-s" :transcript "/tmp/t.jsonl")
+        (godel-task-update id :session-id "sid-s" :transcript (godel-test-saved-transcript tmp))
         (godel-ship-draft (godel-task-get id) #'ignore)
         (should (equal (cadr (member "--resume" (plist-get ran :args))) "sid-s"))
         (should (member "--fork-session" (plist-get ran :args)))
@@ -2431,7 +2476,11 @@ so `v r' isn't refused for good."
         (godel-task-update id :transcript nil)
         (godel-ship-draft (godel-task-get id) #'ignore)
         (should-not (member "--resume" (plist-get ran :args)))
-        (should (string-match-p "return 20" (plist-get ran :input)))))))
+        (should (string-match-p "return 20" (plist-get ran :input)))
+        ;; A transcript path whose file was never written can't be resumed either.
+        (godel-task-update id :transcript (expand-file-name "never-written.jsonl" tmp))
+        (godel-ship-draft (godel-task-get id) #'ignore)
+        (should-not (member "--resume" (plist-get ran :args)))))))
 
 (ert-deftest godel-test-ship-shows-drafting ()
   "The compose buffer opens at once, waiting (read-only, can't submit),

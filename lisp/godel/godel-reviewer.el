@@ -296,9 +296,9 @@ by being taken; a second walkthrough asks again."
 
 (defun godel-reviewer--author-session-p (task)
   "Non-nil if a reviewer of TASK should, and can, ask its author.
-The author's session must have started (it has a transcript to resume)."
+The author's session must have a saved conversation to resume."
   (and godel-reviewer-ask-author
-       (plist-get task :transcript)
+       (godel-task-has-conversation-p task)
        (plist-get task :session-id)))
 
 (defun godel-reviewer-parse-briefing (output)

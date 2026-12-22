@@ -102,7 +102,7 @@ CALLBACK gets nil and an error message if drafting fails.  While it runs,
          (has-pr (godel-ship-open-pr task))
          (entry (or (godel-models-find (plist-get task :model)) (godel-models-find "notdiamond[1m]")))
          (launch (godel-models-launch-env entry (or (plist-get task :effort) godel-default-effort)))
-         (resume (and (plist-get task :transcript) (plist-get task :session-id)))
+         (resume (and (godel-task-has-conversation-p task) (plist-get task :session-id)))
          (prompt (concat (godel-ship--draft-prompt task stat has-pr)
                          (unless resume
                            (concat "\nThe diff:\n```diff\n"
