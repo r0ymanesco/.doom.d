@@ -366,6 +366,7 @@ A ship with no open PR opens a new one."
   "Draft (with the author), edit, then commit, push and open a PR for TASK.
 With DRAFT, the PR is a draft (an open PR is converted to one).  The
 compose buffer opens at once and shows the drafting's progress."
+  (godel-task-require-repo task)
   (let* ((id (plist-get task :id))
          (has-pr (godel-ship-open-pr task))
          (what (if has-pr "commit message" "commit message and PR"))

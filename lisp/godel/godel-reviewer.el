@@ -457,6 +457,7 @@ exit status and all the output once the process ends."
 (defun godel-reviewer-run (task &optional model)
   "Start a structured review of TASK on MODEL (default `godel-reviewer-model').
 The author is asked for a briefing first (see `godel-reviewer-briefing')."
+  (godel-task-require-repo task)
   (let* ((id (plist-get task :id))
          (entry (godel-reviewer--model-entry (or model godel-reviewer-model)))
          (launch (godel-models-launch-env entry godel-default-effort))
@@ -672,15 +673,17 @@ Claude's tool call."
 (defun godel-reviewer--show (path start end session)
   "Show PATH at lines START..END, highlighted, beside SESSION's window.
 Uses a content window of the frame showing SESSION (see
-`godel-agent-content-window'; never a Claude window) and leaves the user's cursor where it is."
+`godel-agent-content-window'; never a Claude window), opening one if Claude has
+the main area to itself, and leaves the user's cursor where it is."
   (let* ((buffer (find-file-noselect path))
          (session-window (and (buffer-live-p session) (get-buffer-window session t)))
          (frame (if session-window (window-frame session-window) (selected-frame)))
-         (window (with-selected-frame frame
-                   (or (let ((content (godel-agent-content-window t)))
-                         (and content (not (eq content session-window)) content))
-                       (display-buffer buffer '(nil (inhibit-same-window . t)))))))
+         (content (with-selected-frame frame (godel-agent-content-window t)))
+         (window (or content
+                     (with-selected-frame frame (godel-agent-split-content-window)))))
     (set-window-buffer window buffer)
+    (unless content
+      (godel-agent-content-window-opened window session-window))
     (with-current-buffer buffer
       (let ((beg (save-excursion (goto-char (point-min)) (forward-line (1- start)) (point)))
             (stop (save-excursion (goto-char (point-min)) (forward-line end) (point))))
@@ -922,6 +925,7 @@ ready; if you've moved to another workspace or are in the minibuffer by
 then, nothing opens under you: the briefing is kept and the next `v w' in
 the workspace you started in opens at once.  Pressing it again while it's
 starting is refused; once the session is open, it's shown instead."
+  (godel-task-require-repo task)
   (require 'claude-code-ide)
   (require 'claude-code-ide-mcp-server nil t)
   (let ((id (plist-get task :id)))

@@ -7,13 +7,16 @@
 ;; SPC G o).  Both redraw themselves (debounced) whenever a task changes.
 ;; See PLAN.md, "Board" and "Sidebar".
 ;;
-;;   RET  open the task's workspace     n  new task
+;;   RET  open the task's workspace     n  new task (chat or project)
 ;;   TAB  show details                  m  message the agent
 ;;   R    restart/resume (new model?)   x  tear down (keeps the branch)
 ;;   d    diff with comments (C)        v  review menu
 ;;   P    commit, push, open a PR       i  import a worktree
 ;;   gr   refresh
 ;;   q    quit (hides the sidebar)
+;;
+;; Opening a task shows Claude alone; `godel-board-magit' (SPC G g) opens
+;; magit to its right.
 
 ;;; Code:
 
@@ -38,6 +41,7 @@
 (declare-function godel-ship-check-merged "godel-ship" ())
 (declare-function godel-new--read-model "godel-new" (prompt initial history))
 (declare-function magit-status-setup-buffer "magit-status" (&optional directory))
+(defvar magit-display-buffer-function)
 (declare-function claude-code-ide--display-buffer-in-side-window "claude-code-ide" (buffer))
 (declare-function +workspace-switch "autoload/workspaces" (name &optional auto-create-p))
 (declare-function +workspace-exists-p "autoload/workspaces" (name))
@@ -241,8 +245,10 @@ once merged, red if closed without merging."
 (defun godel-board--details (task indent)
   (let ((width (if godel-board--compact (- godel-sidebar-width indent 2) 1000)))
     (dolist (row `(("id" ,(plist-get task :id))
-                   ("branch" ,(format "%s (from %s)" (plist-get task :branch) (plist-get task :base)))
-                   ("worktree" ,(abbreviate-file-name (plist-get task :worktree)))
+                   ("branch" ,(when-let* ((branch (plist-get task :branch)))
+                                (format "%s (from %s)" branch (plist-get task :base))))
+                   (,(if (godel-task-chat-p task) "folder" "worktree")
+                    ,(abbreviate-file-name (plist-get task :worktree)))
                    ("model" ,(format "%s%s" (godel-board--model-label task)
                                      (if-let* ((a (plist-get task :model-actual)))
                                          (format "  (running %s)" a) "")))
@@ -417,11 +423,12 @@ with no findings, or a failed one: until the review list has been opened."
   (magit-section-value-if 'godel-task))
 
 (defun godel-board--repo-at-point ()
-  "Repo of the task or repo heading at point, if any."
-  (or (when-let* ((id (godel-board--task-id-at-point)))
-        (plist-get (godel-task-get id) :repo))
-      (magit-section-value-if 'godel-repo)
-      (car-safe (magit-section-value-if 'godel-group))))
+  "Repo of the task or repo heading at point, if any (nil on the chats)."
+  (let ((repo (or (when-let* ((id (godel-board--task-id-at-point)))
+                    (plist-get (godel-task-get id) :repo))
+                  (magit-section-value-if 'godel-repo)
+                  (car-safe (magit-section-value-if 'godel-group)))))
+    (unless (godel-task-chat-root-p repo) repo)))
 
 (defun godel-board--remember-visibility ()
   (let (expanded collapsed)
@@ -517,7 +524,7 @@ it.  Without Doom workspaces, the board opens in the selected window."
       (user-error "godel: no task at point")))
 
 (defun godel-board-new ()
-  "Create a task in the repo at point (task or repo heading), or ask."
+  "Create a chat, or a task in the repo at point (task or repo heading)."
   (interactive)
   (godel-new-task (godel-board--repo-at-point)))
 
@@ -526,32 +533,76 @@ it.  Without Doom workspaces, the board opens in the selected window."
   (interactive)
   (if godel-board--compact (godel-sidebar-hide) (quit-window)))
 
-(defun godel-board--select-content-window (&optional strict)
+(defun godel-board--select-content-window ()
   "Select a live window in the main area, preferring one not showing Claude.
 From the sidebar the selected window is a side window, which can't be made
 the only window, and the main window is internal once Claude and magit sit
-side by side.  The window is undedicated, so what's shown next can replace it.
-If only Claude's windows are left (magit's was closed), the window is Claude's
-own, unless STRICT: then Claude's window is split and the new half is
-selected, so what's shown next doesn't replace the conversation."
-  (let ((window (or (godel-agent-content-window strict)
-                    (and strict (split-window (godel-agent-content-window) nil 'right)))))
+side by side.  The window is undedicated, so what's shown next can replace it."
+  (let ((window (godel-agent-content-window)))
     (set-window-dedicated-p window nil)
     (select-window window)))
 
+(defun godel-board--show-beside-claude (show)
+  "Call SHOW, which displays a buffer in the selected window, beside Claude.
+That window is the one in the main area that isn't Claude's.  If Claude has
+the area to itself, one is opened to its right, so the conversation is never
+replaced; quitting the buffer SHOW displayed closes it again, and it isn't
+left behind if SHOW fails."
+  (if (godel-agent-content-window t)
+      (progn (godel-board--select-content-window)
+             (funcall show))
+    (let ((origin (selected-window))
+          (window (godel-agent-split-content-window))
+          (shown nil))
+      (select-window window)
+      (unwind-protect
+          (progn (funcall show) (setq shown t))
+        (unless shown
+          (when (window-live-p window) (delete-window window))
+          (select-window origin)))
+      (godel-agent-content-window-opened window origin))))
+
+(defun godel-board--workspace-task ()
+  "The task you're in: the workspace's, or without workspaces, the directory's."
+  (if (fboundp '+workspace-current-name)
+      (godel-task-get (godel-board--current-task-id))
+    (godel-task-by-directory default-directory)))
+
+;;;###autoload
+(defun godel-board-magit ()
+  "Open magit-status for the task you're in, to the right of Claude."
+  (interactive)
+  (let* ((task (or (godel-board--workspace-task) (user-error "godel: not in a task's workspace")))
+         (worktree (plist-get task :worktree)))
+    (godel-task-require-repo task)
+    (unless (file-directory-p worktree)
+      (user-error "godel: %s's worktree is gone" (plist-get task :id)))
+    (require 'magit)
+    (godel-board--show-beside-claude
+     (lambda ()
+       ;; In that window even if it shows a diff, which Doom would split.
+       (let ((magit-display-buffer-function
+              (lambda (buffer)
+                (display-buffer buffer '((display-buffer-reuse-window
+                                          display-buffer-same-window))))))
+         (magit-status-setup-buffer worktree))))))
+
 (defun godel-board-visit ()
-  "Open the task's workspace: magit-status in the main window, Claude beside it."
+  "Open the task's workspace, with Claude in the whole main area.
+Magit stays hidden until you open it (`godel-board-magit').  While the
+session is being resumed, or if there is none, the task's files are shown."
   (interactive)
   (let* ((task (godel-board--task))
+         (worktree (plist-get task :worktree))
          (buffer (godel-agent-buffer task)))
     (when (fboundp '+workspace-switch)
       (+workspace-switch (plist-get task :slug) t))
     (godel-board--select-content-window)
     (delete-other-windows)
-    (if (file-directory-p (plist-get task :worktree))
-        (magit-status-setup-buffer (plist-get task :worktree))
-      (dired (plist-get task :repo)))
-    ;; Re-read: switching workspace and drawing magit can run timers, and
+    ;; Claude takes this window over when it's shown, unless you've opened
+    ;; something else in it by then (see config.el's Claude layout).
+    (dired (if (file-directory-p worktree) worktree (plist-get task :repo)))
+    ;; Re-read: switching workspace and opening the folder can run timers, and
     ;; one of them may already have started resuming this task.
     (setq task (godel-task-get (plist-get task :id))
           buffer (godel-agent-buffer task))
@@ -565,7 +616,7 @@ selected, so what's shown next doesn't replace the conversation."
     (when (fboundp 'godel-sidebar-sync) (godel-sidebar-sync))))
 
 (defun godel-board--display-session (buffer select)
-  "Show the session BUFFER between the sidebar and magit; with SELECT, select it."
+  "Show the session BUFFER beside the sidebar; with SELECT, select it."
   (when (fboundp 'claude-code-ide--display-buffer-in-side-window)
     (let ((window (or (get-buffer-window buffer)
                       (claude-code-ide--display-buffer-in-side-window buffer))))
@@ -601,9 +652,9 @@ workspace."
   (interactive)
   (require 'godel-review)
   (let ((task (godel-board--task)))
-    ;; Strict: the diff must not replace Claude's conversation.
-    (when godel-board--compact (godel-board--select-content-window t))
-    (godel-review-diff task)))
+    (if godel-board--compact
+        (godel-board--show-beside-claude (lambda () (godel-review-diff task)))
+      (godel-review-diff task))))
 
 (defun godel-board-review ()
   "Open the review menu for the task at point."
@@ -669,33 +720,46 @@ Asks for the model and effort, defaulting to the current ones."
 
 (defun godel-board-teardown ()
   "Stop the session, remove the worktree and forget the task.
-The branch is kept."
+The branch is kept.  A chat's folder is deleted with everything in it."
   (interactive)
   (let* ((task (godel-board--task))
-         (id (plist-get task :id)))
-    (godel-worktree-check
-     task
-     (lambda (counts)
-       (when (y-or-n-p
-              (format "Tear down %s?%s The branch %s is kept. "
-                      id
-                      (if (> (car counts) 0)
-                          (format " %d uncommitted file(s) will be LOST." (car counts))
-                        "")
-                      (concat (plist-get task :branch)
-                              (if (> (cdr counts) 0)
-                                  (format " (%d unpushed commit(s))" (cdr counts)) ""))))
-         (godel-agent-stop task)
-         (when (and (fboundp '+workspace-exists-p) (+workspace-exists-p (plist-get task :slug)))
-           (+workspace-kill (plist-get task :slug)))
-         (godel-task-update id :state 'setting-up :last-event "tearing down")
-         (godel-worktree-remove
-          task (lambda (err)
-                 (if err
-                     (godel-task-update id :state 'stopped :last-event err)
-                   (godel-task-delete id)
-                   (message "godel: %s torn down; branch %s kept"
-                            id (plist-get task :branch))))))))))
+         (id (plist-get task :id))
+         (folder (plist-get task :worktree)))
+    (if (godel-task-chat-p task)
+        (when (y-or-n-p
+               (format "Tear down %s?%s " id
+                       (if (or (not (file-directory-p folder)) (directory-empty-p folder)) ""
+                         (format " The files in %s will be LOST." (abbreviate-file-name folder)))))
+          (godel-board--teardown task))
+      (godel-worktree-check
+       task
+       (lambda (counts)
+         (when (y-or-n-p
+                (format "Tear down %s?%s The branch %s is kept. "
+                        id
+                        (if (> (car counts) 0)
+                            (format " %d uncommitted file(s) will be LOST." (car counts))
+                          "")
+                        (concat (plist-get task :branch)
+                                (if (> (cdr counts) 0)
+                                    (format " (%d unpushed commit(s))" (cdr counts)) ""))))
+           (godel-board--teardown task)))))))
+
+(defun godel-board--teardown (task)
+  "Tear TASK down, without asking."
+  (let ((id (plist-get task :id)))
+    (godel-agent-stop task)
+    (when (and (fboundp '+workspace-exists-p) (+workspace-exists-p (plist-get task :slug)))
+      (+workspace-kill (plist-get task :slug)))
+    (godel-task-update id :state 'setting-up :last-event "tearing down")
+    (godel-worktree-remove
+     task (lambda (err)
+            (if err
+                (godel-task-update id :state 'stopped :last-event err)
+              (godel-task-delete id)
+              (message "godel: %s torn down%s" id
+                       (if-let* ((branch (plist-get task :branch)))
+                           (format "; branch %s kept" branch) "")))))))
 
 (add-hook 'godel-event-functions #'godel-board--schedule)
 

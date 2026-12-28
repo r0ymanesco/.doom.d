@@ -118,6 +118,7 @@
 
 (defun godel-review-diff (task)
   "Show TASK's changes against its base branch, with comments."
+  (godel-task-require-repo task)
   (let ((default-directory (plist-get task :worktree))
         (base (or (godel-review-merge-base task)
                   (user-error "godel: no merge base with %s" (plist-get task :base)))))

@@ -17,8 +17,9 @@ Keys at a glance:
 | Where | Key | Action |
 |---|---|---|
 | Anywhere | `SPC G a` | Board, in its own "Godel" workspace |
-| Anywhere | `SPC G n` | New task |
+| Anywhere | `SPC G n` | New task: `c` chat, `p` project |
 | Anywhere | `SPC G o` | Toggle the sidebar |
+| Task workspace | `SPC G g` | Magit, to the right of Claude |
 | Anywhere | `SPC G i` | Import an existing worktree as a task |
 | Anywhere | `SPC G M` | Refresh the model list |
 | Task diff or file | `SPC G c` | Comment on the line or region |
@@ -60,6 +61,8 @@ hooks, the board, and the review loop.
 | Name / prefix | `godel` / `godel-`, code in `lisp/godel/` |
 | Comment keys in diffs | `C` comment, `gn` / `gp` next / previous, only inside godel task diffs (`]c` / `[c` are taken by evil-collection's magit `]` / `[`) |
 | Leader prefix | `SPC G` (`SPC g` stays git) |
+| Chats | A task doesn't need a repository: a chat is a session in its own folder under `~/.godel/chats/`. The folder of chats takes the repo's place in the task model, so the board, status, workspaces and resuming work unchanged; whatever needs git refuses (2026-12-28) |
+| Magit in a task | Hidden when a task opens, so Claude has the whole main area; `SPC G g` opens it on the right (2026-12-28). Before that it was always shown |
 | Board keys | Teardown is `x`, refresh `gr` (`k` is evil's "up") |
 | Diff scope | Working tree, uncommitted and untracked changes included, against the merge base with the task's base branch |
 | Reviewer | Not Diamond by default, model selectable; reviewers never report as the task |
@@ -70,7 +73,8 @@ hooks, the board, and the review loop.
 
 1. **One task = one worktree = one branch = one author session.** Only one
    agent writes to a given worktree. This is what makes running agents in
-   parallel safe.
+   parallel safe. (A chat has a folder of its own instead of a worktree and a
+   branch.)
 2. **A workspace only displays a task.** godel creates a Doom workspace the
    first time you open a task, and you can close it at any time. The task and
    its agent keep running without it.
@@ -156,6 +160,14 @@ lisp/godel/
  :pr-draft nil :ship-note nil)   ; ship-note: kept until the author can take it
 ```
 
+**Chats.** A chat is a task whose `:repo` is `godel-task-chat-root`
+(`~/.godel/chats/`), which is not a git repository; `godel-task-chat-p` tests
+for that. `:worktree` is the chat's folder, `~/.godel/chats/<slug>/`, and
+`:branch` and `:base` are nil. The functions that need git (`godel-review-diff`,
+`godel-reviewer-run`, `godel-reviewer-walkthrough`, `godel-ship`,
+`godel-board-magit`) start with `godel-task-require-repo`, which refuses with
+"… is a chat; it has no git repository".
+
 States: `setting-up`, `needs-attention`, `model-mismatch`, `working`,
 `needs-review`, `idle`, `stopped`, `merged`.
 
@@ -165,7 +177,8 @@ column.
 
 Stored per repo in `$(git rev-parse --git-common-dir)/godel/tasks.eld`. Every
 worktree shares that directory and git never commits it. Drafts go in
-`.../godel/drafts/`. The board, tab bar and modeline all read from the store
+`.../godel/drafts/`. The chats' store and drafts are in
+`~/.godel/chats/.godel/`. The board, tab bar and modeline all read from the store
 and never keep their own copy.
 
 ### Status from hooks
@@ -209,7 +222,7 @@ picks up from before the move.
 | `UserPromptSubmit` | **working** |
 | `PreToolUse` | **working**; `tool_name` + `tool_input` kept as the row's last activity |
 | `Notification` | **needs-attention**; `notification_type` (e.g. `permission_prompt`) + `message`, shown with the last `PreToolUse` ("permission: Bash(touch …)") |
-| `Stop` | **needs-review** if there is a diff vs base, otherwise **idle**; `last_assistant_message` shown on the row; runs `godel-status-stop-functions` (review comments that were *sent* become *addressed*) |
+| `Stop` | **needs-review** if there is a diff vs base, otherwise (and always for a chat) **idle**; `last_assistant_message` shown on the row; runs `godel-status-stop-functions` (review comments that were *sent* become *addressed*) |
 | `SessionEnd` | **stopped**; `reason` |
 | `PreModelSwitch` | confirms a model switch: `from_model`, `to_model`, `source` |
 
@@ -231,7 +244,7 @@ keep their state.
 
 **Opening a task resumes its session.** If a task's session isn't running
 (after an Emacs restart, say), opening the task resumes it with
-`--resume <session-id>` on the task's model (`--model`), and shows it between the sidebar and magit once the launch has returned. This happens
+`--resume <session-id>` on the task's model (`--model`), and shows it beside the sidebar once the launch has returned. This happens
 on `RET` (board or sidebar) and on any switch to the task's workspace. The
 task keeps its state: a needs-review task stays needs-review (`:resume-state`,
 restored at `SessionStart`); stopped tasks come back idle. Not resumed
@@ -522,12 +535,12 @@ Keys (the same in the sidebar):
 
 | Key | Action |
 |---|---|
-| `RET` | Open the task's workspace (created if needed): magit-status of the worktree in the main window, Claude split off its left (between the sidebar and magit). If the session isn't running, it's resumed (see Status from hooks). |
+| `RET` | Open the task's workspace (created if needed) with Claude in the whole main area. If the session isn't running, it's resumed (see Status from hooks); until it's back, or if there is none, a Dired listing of the task's folder is shown. |
 | `TAB` | Expand a task (id, branch, worktree, model, changes, comments, review, last message, session) or collapse a repo |
-| `n` | New task, in the repo at point (task or repo heading) |
+| `n` | New task: a chat, or a project task in the repo at point (task or repo heading) |
 | `m` | Message the agent from the minibuffer |
 | `R` | Restart or resume the session, asking for model and effort (refused while the task is still starting) |
-| `x` | Tear down: warn about uncommitted or unpushed work, stop the session, close the workspace, run the teardown script, remove the worktree, keep the branch, forget the task |
+| `x` | Tear down: warn about uncommitted or unpushed work, stop the session, close the workspace, run the teardown script, remove the worktree, keep the branch, forget the task. For a chat: warn if its folder isn't empty, then delete it |
 | `d` | The task's diff with comments (see Review) |
 | `v` | Review menu (see Review) |
 | `P p` | Ship: commit, push, open a PR (see Ship) |
@@ -605,9 +618,17 @@ badge's icon and a `⇡` for a PR (coloured like the board's `#N`).
   would apply claude-code-ide's side-window alist to it). (It's `display-buffer-overriding-action`,
   not a `display-buffer-alist` entry: Doom's popup module replaces that list after config.el
   loads.) Code that needs a window for magit, a diff or a file uses `godel-agent-content-window`:
-  the main window is internal when Claude and magit sit side by side. The sidebar's `d` asks
-  for it strictly (`godel-board--select-content-window` with STRICT): if magit's window was
-  closed, Claude's is split rather than replaced by the diff.
+  the main window is internal when Claude and magit sit side by side.
+  Usually Claude has the main area to itself. `godel-board-visit` puts a Dired listing of the
+  task's folder in the main window, and `my/claude-code-display-over-folder` shows Claude in
+  place of that listing instead of splitting (a window parameter as the marker didn't work: it
+  doesn't survive a launch's `save-window-excursion` or a workspace switch). `SPC G g`
+  (`godel-board-magit`), the sidebar's `d` and the walkthrough's files need a window beside
+  Claude. With none there, `godel-agent-split-content-window` splits Claude's, which keeps its
+  usual share (`godel-agent-fit-session-function`, set by config.el), and
+  `godel-agent-content-window-opened` makes `q` delete the new window again. Leaving it to
+  `display-buffer` isn't an option: with every window dedicated, the walkthrough's file opened
+  in a new frame.
   The session's window is an ordinary one, **not** protected from `delete-other-windows`
   (config.el builds its own display alist, so claude-code-ide's `no-delete-other-windows`
   isn't merged in): `SPC w o` closes it (`SPC c t` brings it back), and so does ediff when
@@ -618,16 +639,20 @@ badge's icon and a `⇡` for a PR (coloured like the board's `#N`).
   the layout. Checked against the real `claude-code-ide--display-buffer-in-side-window` and
   ediff, started from magit's window and from Claude's; the tests in `godel-test.el` load
   config.el's block and do the same.
-  After `SPC w o` from Claude's window it is the frame's main window, which `delete-window`
+  With nothing beside it, Claude's window is the frame's main window, which `delete-window`
   refuses to delete, so claude-code-ide's hide (`SPC c t`) would fail:
-  `my/claude-code-hide-advice` shows another buffer in it instead.
+  `my/claude-code-hide-advice` shows the session's folder in it instead. It has to be a buffer in
+  the project, because the toggle finds the session by the current directory; and Claude takes
+  the listing's place when it's shown again.
   `SPC c w` toggles a task session between 60% and 40% of the main area, and the side windows
   (walkthrough, other projects) between 150 and 100 columns, as it always did for them.
 
 ### New task (`n`)
 
+0. **Kind** (`godel-new-kind-menu`): `c` chat or `p` project. A project task
+   uses the repo at point or the current one, else asks for one.
 1. **Transient** (`godel-new-task-menu`) with defaults filled in: `-b` base
-   (completion over the repo's branches), `-m` model (names and
+   (completion over the repo's branches; not for a chat), `-m` model (names and
    descriptions, like `/model`), `-e` effort (the model's supported levels,
    for every model including Not Diamond; default `medium`), `-p` permission
    mode. Actions: `c` compose, `RET`
@@ -640,7 +665,10 @@ badge's icon and a `⇡` for a PR (coloured like the board's `#N`).
    then the setup script, then the proxy guard, then Claude starts on the
    chosen model, the trust dialog is answered if Claude shows one (after
    asking you), the model is checked, and the prompt is sent; the task
-   becomes *working*.
+   becomes *working*. A chat skips git and the setup script: its folder is
+   created. Claude asks about trust for every new folder, so for a chat's,
+   which is empty and godel's own, godel answers yes without asking you. (The
+   dialog drops keys pressed the moment it appears, so the answer is retried.)
 
 Not built: file completion for `@` mentions in the compose buffer. (Several
 attempts per prompt is fan-out, under Later ideas.)
@@ -1087,6 +1115,8 @@ bare remote and a fake `gh`.
   session ID) and as *needs review* if it already has changes against the
   base.
 - Teardown of an imported task removes its worktree like any other.
+- A **chat** has a plain folder, `~/.godel/chats/<slug>`, and no scripts.
+  Teardown deletes the folder (to the trash if `delete-by-moving-to-trash`).
 
 ## Performance
 
@@ -1312,8 +1342,8 @@ off the laptop is planned in `REMOTE-PLAN.md`, not as cloud workspaces.
   runs a Not Diamond session next to a fixed-model one and checks the proxy
   log for routing decisions (`spike/pin-test.sh` with model `-` did this with
   the pin).
-- **Driving the TUI.** Still needed for the trust dialog (once per repo) and
-  waiting for the input box. These depend on screen text, which a Claude
+- **Driving the TUI.** Still needed for the trust dialog (once per repo, and
+  for every chat) and waiting for the input box. These depend on screen text, which a Claude
   Code update can change. godel checks what it sees before pressing anything
   and stops with the task needing attention on any mismatch.
 - **Private functions and keymaps of other packages.** godel uses

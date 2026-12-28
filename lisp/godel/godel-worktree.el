@@ -3,6 +3,7 @@
 ;;; Commentary:
 ;; Creates and removes task worktrees asynchronously, and runs the repo's
 ;; setup/teardown commands from .godel.toml (PLAN.md, "Worktree lifecycle").
+;; A chat has a plain folder instead of a worktree, and no commands.
 ;;
 ;; .godel.toml is read from the repo's main checkout.  Only a small subset of
 ;; TOML is supported: top-level `key = "string"' or `key = ["a", "b"]' on one
@@ -70,7 +71,21 @@ Calls CALLBACK with nil on success or an error string."
 
 (defun godel-worktree-create (task callback)
   "Create TASK's worktree and branch, then run the setup commands.
+For a chat, just create its folder.
 Calls CALLBACK with nil on success or an error string."
+  (if (godel-task-chat-p task)
+      (funcall callback (godel-worktree--file-error
+                         (lambda () (make-directory (plist-get task :worktree) t))))
+    (godel-worktree--create task callback)))
+
+(defun godel-worktree--file-error (function)
+  "Call FUNCTION; return nil, or the message if it signals a file error."
+  (condition-case err
+      (progn (funcall function) nil)
+    (file-error (error-message-string err))))
+
+(defun godel-worktree--create (task callback)
+  "`godel-worktree-create' for a TASK in a repository."
   (let* ((repo (plist-get task :repo))
          (path (directory-file-name (plist-get task :worktree)))
          (log (godel-worktree-log-buffer task)))
@@ -110,12 +125,17 @@ else git rev-list --count \"$1..HEAD\"; fi"
 
 (defun godel-worktree-remove (task callback)
   "Run teardown commands and remove TASK's worktree; keep the branch.
+For a chat, delete its folder (to the trash if `delete-by-moving-to-trash').
 Calls CALLBACK with nil on success or an error string."
   (let* ((repo (plist-get task :repo))
          (path (directory-file-name (plist-get task :worktree)))
          (log (godel-worktree-log-buffer task)))
-    (if (not (file-directory-p path))
-        (funcall callback nil)
+    (cond
+     ((not (file-directory-p path)) (funcall callback nil))
+     ((godel-task-chat-p task)
+      (funcall callback (godel-worktree--file-error
+                         (lambda () (delete-directory path t t)))))
+     (t
       (godel-worktree--run-all
        "teardown" path (godel-worktree--commands repo 'teardown)
        (lambda (err)
@@ -127,7 +147,7 @@ Calls CALLBACK with nil on success or an error string."
               (funcall callback (unless (zerop status)
                                   (format "git worktree remove failed; see %s" log))))
             log)))
-       log))))
+       log)))))
 
 (provide 'godel-worktree)
 ;;; godel-worktree.el ends here

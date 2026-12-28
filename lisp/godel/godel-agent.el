@@ -97,6 +97,30 @@ side.)"
     (or (seq-find (lambda (w) (not (godel-agent-session-window-p w))) windows)
         (and (not strict) (car windows)))))
 
+(defvar godel-agent-fit-session-function nil
+  "Function that gives Claude's window its width once it has a neighbour.
+Called with Claude's window after `godel-agent-split-content-window' has split
+it.  nil leaves the two halves equal.")
+
+(defun godel-agent-split-content-window ()
+  "Open a window to the right of Claude's and return it, without selecting it.
+For when Claude has the main area to itself.  Show a buffer in it, then call
+`godel-agent-content-window-opened'."
+  (let* ((claude (godel-agent-content-window))
+         (window (split-window claude nil 'right)))
+    (when godel-agent-fit-session-function
+      (funcall godel-agent-fit-session-function claude))
+    window))
+
+(defun godel-agent-content-window-opened (window origin)
+  "Record that WINDOW was opened for the buffer it shows now.
+`quit-window' there then deletes WINDOW and selects ORIGIN, as for a window
+`display-buffer' creates.  Without this it would show Claude, which the split
+left in WINDOW's history, a second time."
+  (set-window-prev-buffers window nil)
+  (set-window-parameter window 'quit-restore
+                        (list 'window 'window origin (window-buffer window))))
+
 ;;;; Launch
 
 (defun godel-agent--server-socket ()
@@ -238,23 +262,33 @@ directory would make claude-code-ide ask for an instance name."
         ((null text)
          (when (godel-task-get id)
            (godel-task-update id :state 'stopped :last-event "session didn't start")))
-        ((y-or-n-p (format "godel: Claude asks whether to trust %s.  Trust it? "
-                           (abbreviate-file-name (plist-get task :repo))))
+        ;; A new chat's folder: godel has just made it and it's empty, so
+        ;; there is nothing in it to distrust (and every chat has a new one).
+        ((or (and (godel-task-chat-p task) (directory-empty-p (plist-get task :worktree)))
+             (y-or-n-p (format "godel: Claude asks whether to trust %s.  Trust it? "
+                               (abbreviate-file-name
+                                (plist-get task (if (godel-task-chat-p task) :worktree :repo))))))
          (godel-agent--answer-trust id buffer))
         (t
          (with-current-buffer buffer (ghostel-send-key "escape"))
          (godel-task-update id :state 'stopped :last-event "repo not trusted")))))))
 
-(defun godel-agent--answer-trust (id buffer)
-  "Move the trust dialog's cursor to \"Yes\" in BUFFER, check it, confirm."
+(defun godel-agent--answer-trust (id buffer &optional retries)
+  "Move the trust dialog's cursor to \"Yes\" in BUFFER, check it, confirm.
+The dialog drops keys pressed just after it appears, so a press that didn't
+move the cursor within a second is repeated, up to RETRIES (default 5) times."
   (with-current-buffer buffer (ghostel-send-key "down"))
   (godel-tui-wait
-   buffer #'godel-tui-trust-cursor-on-yes-p 3
+   buffer #'godel-tui-trust-cursor-on-yes-p 1
    (lambda (text)
-     (if text
-         (with-current-buffer buffer (ghostel-send-key "return"))
-       (godel-task-update id :state 'stopped
-                          :last-event "couldn't answer the trust dialog; answer it in the session")))))
+     (let ((retries (or retries 5)))
+       (cond
+        (text (with-current-buffer buffer (ghostel-send-key "return")))
+        ((and (> retries 0) (buffer-live-p buffer))
+         (godel-agent--answer-trust id buffer (1- retries)))
+        ((godel-task-get id)
+         (godel-task-update id :state 'stopped
+                            :last-event "couldn't answer the trust dialog; answer it in the session")))))))
 
 (defun godel-agent-check-launch (procs entry)
   "Check a session's processes against model ENTRY.

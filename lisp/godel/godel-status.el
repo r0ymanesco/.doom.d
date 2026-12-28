@@ -167,12 +167,13 @@ must not disturb the session."
 (defun godel-status-check-changes (id callback)
   "Asynchronously check task ID's worktree for changes against its base.
 Calls CALLBACK with CHANGED (non-nil if there are committed, uncommitted
-or untracked changes since the merge base) and a short diffstat string."
+or untracked changes since the merge base) and a short diffstat string.
+A chat has no base to compare with, so it never counts as changed."
   (let* ((task (godel-task-get id))
          (default-directory (plist-get task :worktree))
          (buf (generate-new-buffer " *godel-diffstat*")))
-    (if (not (file-directory-p default-directory))
-        (funcall callback nil nil)
+    (if (or (godel-task-chat-p task) (not (file-directory-p default-directory)))
+        (progn (kill-buffer buf) (funcall callback nil nil))
       (make-process
        :name "godel-diffstat" :buffer buf :noquery t :connection-type 'pipe
        :command (list "sh" "-c"

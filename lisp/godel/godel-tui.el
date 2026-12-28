@@ -38,14 +38,19 @@ match.  Returns nil if BUFFER is gone."
 (defconst godel-tui--sp "[ \t\u00a0]"
   "Regexp for one space on Claude's screen; it uses no-break spaces too.")
 
+(defconst godel-tui--trust-yes "Yes, I trust this \\(?:folder\\|repository\\)"
+  "Regexp for the trust dialog's \"Yes\" option.
+Claude says \"repository\" in a git repository and \"folder\" elsewhere (older
+versions said \"folder\" everywhere).")
+
 (defun godel-tui-trust-dialog-p (text)
   "Non-nil if TEXT shows the workspace trust dialog."
-  (and text (string-match-p "Yes, I trust this folder" text)))
+  (and text (string-match-p godel-tui--trust-yes text)))
 
 (defun godel-tui-trust-cursor-on-yes-p (text)
   "Non-nil if the trust dialog's cursor is on the \"Yes\" option."
   (and text (string-match-p (concat "^" godel-tui--sp "*❯" godel-tui--sp "*"
-                                    "\\(?:[0-9]+\\." godel-tui--sp "*\\)?Yes, I trust this folder")
+                                    "\\(?:[0-9]+\\." godel-tui--sp "*\\)?" godel-tui--trust-yes)
                             text)))
 
 (defun godel-tui-input-ready-p (text)

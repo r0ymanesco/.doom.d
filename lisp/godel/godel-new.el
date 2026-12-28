@@ -1,10 +1,13 @@
 ;;; godel-new.el --- Creating godel tasks -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; `godel-new-task' opens a transient to choose base branch, model, effort
-;; and permission mode, then a compose buffer (or the minibuffer) for the
-;; prompt.  Submitting creates the task and runs, asynchronously:
-;; worktree + setup script -> proxy guard -> Claude launch -> prompt.
+;; `godel-new-task' asks for a chat (no repository) or a project task (a
+;; worktree of a repository).  Either opens a transient to choose base branch
+;; (projects only), model, effort and permission mode, then a compose buffer
+;; (or the minibuffer) for the prompt.  Submitting creates the task and runs,
+;; asynchronously:
+;; worktree + setup script (or the chat's folder) -> proxy guard -> Claude
+;; launch -> prompt.
 ;; See PLAN.md, "New task".
 
 ;;; Code:
@@ -19,7 +22,12 @@
 (require 'godel-compose)
 (require 'godel-status)
 
-(defvar godel-new--repo nil "Repo the open new-task transient is for.")
+(defvar godel-new--repo nil
+  "Repo the open new-task transient is for (for a chat, `godel-task-chat-root').")
+
+(defun godel-new--chat-p ()
+  "Non-nil if the open new-task transient is for a chat."
+  (godel-task-chat-root-p godel-new--repo))
 
 ;;;; Readers
 
@@ -60,12 +68,15 @@
 (transient-define-prefix godel-new-task-menu ()
   "Create a godel task."
   :value (lambda ()
-           (list (concat "--base=" (godel-new--default-base godel-new--repo))
-                 (concat "--model=" godel-default-model)
-                 (concat "--effort=" godel-default-effort)))
+           (append (unless (godel-new--chat-p)
+                     (list (concat "--base=" (godel-new--default-base godel-new--repo))))
+                   (list (concat "--model=" godel-default-model)
+                         (concat "--effort=" godel-default-effort))))
   [:description
-   (lambda () (format "New task in %s" (abbreviate-file-name godel-new--repo)))
-   ("-b" "base branch" "--base=" :reader godel-new--read-base :always-read t)
+   (lambda () (if (godel-new--chat-p) "New chat"
+                (format "New task in %s" (abbreviate-file-name godel-new--repo))))
+   ("-b" "base branch" "--base=" :reader godel-new--read-base :always-read t
+    :if-not godel-new--chat-p)
    ("-m" "model" "--model=" :reader godel-new--read-model :always-read t)
    ;; Every model gets it as --effort, Not Diamond too (see PLAN.md).
    ("-e" "effort" "--effort=" :reader godel-new--read-effort :always-read t)
@@ -75,9 +86,31 @@
    ("c" "compose" godel-new-task-compose)
    ("RET" "quick (minibuffer)" godel-new-task-quick)])
 
+(defvar godel-new--project nil
+  "Repo a project task gets from the open chat-or-project menu, or nil.")
+
+(transient-define-prefix godel-new-kind-menu ()
+  "Choose between a chat and a project task."
+  ["New task"
+   ("c" "chat (no repository)" godel-new-chat)
+   ("p" "project" (lambda () (interactive) (godel-new-project-task godel-new--project)))])
+
 ;;;###autoload
 (defun godel-new-task (&optional repo)
-  "Create a task in REPO (default: the repo at `default-directory')."
+  "Create a task: a chat, or a task in a repository.
+REPO is the repository to use for the latter; see `godel-new-project-task'."
+  (interactive)
+  (setq godel-new--project repo)
+  (transient-setup 'godel-new-kind-menu))
+
+(defun godel-new-chat ()
+  "Create a chat: a Claude session in a new folder, without a repository."
+  (interactive)
+  (setq godel-new--repo (godel-task-chat-root))
+  (transient-setup 'godel-new-task-menu))
+
+(defun godel-new-project-task (&optional repo)
+  "Create a task in REPO (default: the repo at `default-directory', or ask)."
   (interactive)
   (setq godel-new--repo
         (or repo
@@ -99,7 +132,8 @@
   (interactive)
   (let ((args (godel-new--args)) (repo godel-new--repo))
     (godel-compose repo 'task
-                   (format "New task (%s) · first line = title"
+                   (format "New %s (%s) · first line = title"
+                           (if (godel-task-chat-root-p repo) "chat" "task")
                            (plist-get (godel-models-find (plist-get args :model)) :name))
                    (lambda (text) (godel-new--create repo args text)))))
 
@@ -136,7 +170,8 @@ If there is nothing after it, the title is also the prompt."
                             :session-id (godel-new--uuid)
                             :prompt prompt
                             :pending-prompt prompt
-                            :last-event "creating the worktree"
+                            :last-event (if (godel-task-chat-root-p repo) "creating the chat's folder"
+                                          "creating the worktree")
                             args))
                (id (plist-get task :id)))
     (message "godel: creating %s" id)

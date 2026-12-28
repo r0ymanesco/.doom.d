@@ -572,7 +572,8 @@ This must run BEFORE LSP starts so executable-find works correctly."
 ;; Claude code
 ;; Layout of a godel task's workspace, left to right: the left side windows
 ;; (Treemacs and the godel sidebar, in slots of their own, so they stack
-;; vertically), Claude, then magit.
+;; vertically), Claude, then magit or a diff once you open one (`SPC G g').
+;; Until then Claude has the main window area to itself.
 ;; Side windows on the same side stack vertically, so Claude can't be a side
 ;; window next to the sidebar.  A task's main Claude session (`*claude-code[REPO/SLUG]*')
 ;; is instead split off the left edge of the main window area, just right of the
@@ -650,6 +651,22 @@ that's already showing Claude would give it `no-delete-other-windows' and
 resize it to a fixed width (`SPC c l' shows a visible session again)."
   (get-buffer-window buffer))
 
+(defun my/claude-code-display-over-folder (buffer _alist)
+  "Display BUFFER in the main window if that shows only the session's folder.
+That listing is what godel shows while Claude can't be (`godel-board-visit'),
+and `my/claude-code-hide-advice' while it's hidden, so Claude takes its place
+instead of a share beside it.  Returns nil if the main area shows anything
+else, or more than one window."
+  (let ((main (window-main-window))
+        (folder (buffer-local-value 'default-directory buffer)))
+    (when (and (window-live-p main)
+               (with-current-buffer (window-buffer main)
+                 (and (derived-mode-p 'dired-mode)
+                      (file-equal-p default-directory folder))))
+      (set-window-dedicated-p main nil)
+      (set-window-buffer main buffer)
+      main)))
+
 (defun my/claude-code-display-left-of-main (buffer _alist)
   "Display BUFFER in a new window at the left edge of the main window area.
 Takes `my/claude-code-main-fraction' of the main window area, or the smaller
@@ -667,10 +684,12 @@ it to a fixed width."
     window))
 
 (defun my/claude-code-display-advice (orig buffer)
-  "Show a task's main Claude session left of the main window area (around ORIG)."
+  "Show a task's main Claude session in the main window area (around ORIG).
+It takes the whole area if nothing else is there, else a share on the left."
   (if (my/claude-code-main-session-p buffer)
       (let ((display-buffer-overriding-action
-             '((my/claude-code-reuse-window my/claude-code-display-left-of-main))))
+             '((my/claude-code-reuse-window my/claude-code-display-over-folder
+                my/claude-code-display-left-of-main))))
         (funcall orig buffer))
     (funcall orig buffer)))
 (advice-add 'claude-code-ide--display-buffer-in-side-window
@@ -679,19 +698,26 @@ it to a fixed width."
 (defun my/claude-code-hide-advice (orig session)
   "Hide SESSION's window even when it is the frame's main window (around ORIG).
 `delete-window' refuses to delete the only window besides side windows, which
-Claude's is after `SPC w o'; show another buffer in it instead."
+Claude's is until magit or a diff opens beside it.  Show the session's folder in
+it instead, until Claude is shown again: `claude-code-ide-toggle' finds the
+session by the current directory, so from there it can bring Claude back."
   (let* ((buffer (claude-code-ide-mcp-session-buffer session))
          (window (and buffer (get-buffer-window buffer))))
     (if (and window (not (window-deletable-p window)))
         (progn
           (claude-code-ide--touch-session session)
           (set-window-dedicated-p window nil)
-          (switch-to-prev-buffer window 'bury)
-          (when (eq (window-buffer window) buffer)
-            (set-window-buffer window (other-buffer buffer t))))
+          (set-window-buffer window (dired-noselect
+                                     (or (claude-code-ide-mcp-session-project-dir session)
+                                         (buffer-local-value 'default-directory buffer)))))
       (funcall orig session))))
 (advice-add 'claude-code-ide--toggle-existing-window
             :around #'my/claude-code-hide-advice)
+
+;; When godel opens magit, a diff or a file beside Claude, Claude keeps its usual
+;; share.
+(defvar godel-agent-fit-session-function)
+(setq godel-agent-fit-session-function #'my/claude-code-fit-window)
 
 (defun claude-code-ide-toggle-width ()
   "Toggle Claude's width: 60% or 40% of the main window area.
@@ -779,8 +805,8 @@ fixed widths instead (`my/claude-code-side-widths')."
 ;; godel: agent development environment (lisp/godel, see lisp/godel/PLAN.md)
 (add-to-list 'load-path (expand-file-name "lisp/godel" doom-user-dir))
 (use-package! godel
-  :commands (godel-board godel-new-task godel-sidebar-toggle godel-review-comment
-             godel-review-delete-comment-at-point
+  :commands (godel-board godel-new-task godel-sidebar-toggle godel-board-magit
+             godel-review-comment godel-review-delete-comment-at-point
              godel-review-menu godel-import-worktree godel-refresh-model-options)
   :config (godel-mode 1))
 (map! :leader
@@ -788,6 +814,7 @@ fixed widths instead (`my/claude-code-side-widths')."
       :desc "Board" "a" #'godel-board
       :desc "New task" "n" #'godel-new-task
       :desc "Sidebar" "o" #'godel-sidebar-toggle
+      :desc "Magit for this task" "g" #'godel-board-magit
       :desc "Comment on line/region" "c" #'godel-review-comment
       :desc "Delete comment at point" "x" #'godel-review-delete-comment-at-point
       :desc "Review menu" "v" #'godel-review-menu

@@ -3059,7 +3059,9 @@ from a live Emacs, this leaves your own setup alone."
   `(progn
      (should (require 'claude-code-ide nil t))
      (let ((had-advice (cl-every (lambda (pair) (advice-member-p (cdr pair) (car pair)))
-                                 godel-test-claude-advice)))
+                                 godel-test-claude-advice))
+           ;; The block sets this one.
+           (godel-agent-fit-session-function nil))
        (unwind-protect
            (progn (godel-test-load-claude-layout) ,@body)
          (unless had-advice
@@ -3097,6 +3099,7 @@ installed it, so run from a live Emacs it leaves your sessions and layout alone.
                 (sidebar-buffer (get-buffer-create (godel-test-unique "*godel-sidebar-%s*")))
                 (magit-buffer (get-buffer-create (godel-test-unique "*magit: %s*")))
                 sidebar magit)
+           (with-current-buffer claude (setq default-directory worktree))
            (unwind-protect
                (save-window-excursion
                  (let ((my/claude-code-main-fraction 0.6)
@@ -3190,22 +3193,32 @@ was: still 60%, still closable by `delete-other-windows'."
                      (mapcar #'buffer-name (list sidebar-buffer claude)))))))
 
 (ert-deftest godel-test-claude-hide-when-it-is-the-main-window ()
-  "After `SPC w o' from Claude's window it is the frame's main window, which
-`delete-window' refuses to delete: `SPC c t' must hide it anyway, and show it again."
+  "With nothing beside Claude, its window is the frame's main window, which
+`delete-window' refuses to delete.  `SPC c t' must hide it anyway, leaving a
+buffer in the session's project (where a second `SPC c t' finds the session),
+and showing it again must give it the whole area back."
   (godel-test-with-claude-layout
     (claude-code-ide--display-buffer-in-side-window claude)
     (select-window (get-buffer-window claude))
     (delete-other-windows)
     (should-not (window-deletable-p (get-buffer-window claude)))
-    (let ((session (make-claude-code-ide-mcp-session :buffer claude)))
+    (let ((session (make-claude-code-ide-mcp-session :buffer claude :project-dir worktree))
+          (alone (mapcar #'buffer-name (list sidebar-buffer claude))))
+      (dotimes (_ 2)
+        (claude-code-ide--toggle-existing-window session)
+        (should-not (get-buffer-window claude))
+        (should (= (length (window-list nil 'no-minibuf)) 2))
+        (with-current-buffer (window-buffer (window-main-window))
+          (should (file-equal-p default-directory worktree)))
+        (claude-code-ide--toggle-existing-window session)
+        (should (equal (godel-test-layout-names) alone))
+        (should (window-dedicated-p (get-buffer-window claude))))
+      ;; Something else opened in its place meanwhile stays, beside Claude.
       (claude-code-ide--toggle-existing-window session)
-      (should-not (get-buffer-window claude))
-      (should (= (length (cl-remove (buffer-name sidebar-buffer) (godel-test-layout-names)
-                                    :test #'equal))
-                 1))
+      (set-window-buffer (window-main-window) magit-buffer)
       (claude-code-ide--toggle-existing-window session)
-      (should (get-buffer-window claude))
-      (should (= (length (window-list nil 'no-minibuf)) 3)))))
+      (should (equal (godel-test-layout-names)
+                     (mapcar #'buffer-name (list sidebar-buffer claude magit-buffer)))))))
 
 (ert-deftest godel-test-claude-width-toggle ()
   "The toggle resizes the task session to 40% / 60% of the main area and the
@@ -3271,11 +3284,13 @@ changes either way)."
 (ert-deftest godel-test-claude-ide-diff-from-either-window ()
   "claude-code-ide's diff (openDiff: delete the side windows, ediff, show Claude
 again, restore the layout on quit) gives the same result whether it starts in
-magit's window or in Claude's: ediff gets the frame, Claude comes back to its
-left with a small share, and quitting restores the original layout."
-  (dolist (start '(magit claude))
+magit's window, in Claude's, or with Claude alone: ediff gets the frame, Claude
+comes back to its left with a small share, and quitting restores the original
+layout."
+  (dolist (start '(magit claude claude-alone))
     (godel-test-with-claude-layout
       (claude-code-ide--display-buffer-in-side-window claude)
+      (when (eq start 'claude-alone) (delete-window magit))
       (let* ((a (get-buffer-create (godel-test-unique "diff-A-%s")))
              (b (get-buffer-create (godel-test-unique "diff-B-%s")))
              (before (godel-test-layout-names))
@@ -3284,7 +3299,7 @@ left with a small share, and quitting restores the original layout."
              (inhibit-message t))
         (with-current-buffer a (insert "one\ntwo\nthree\n"))
         (with-current-buffer b (insert "one\n2\nthree\n"))
-        (select-window (if (eq start 'claude) (get-buffer-window claude) magit))
+        (select-window (if (eq start 'magit) magit (get-buffer-window claude)))
         (setq saved (current-window-configuration))
         (let ((ediff-window-setup-function 'ediff-setup-windows-plain)
               (ediff-split-window-function 'split-window-horizontally))
@@ -3336,59 +3351,130 @@ name, so a live sidebar is never touched.)"
      (should (equal (godel-board--task-id-at-point) (plist-get task :id)))
      ,@body))
 
-(defun godel-test-visit (magit-buffer)
-  "Press RET on the task at point, with magit stood in for by MAGIT-BUFFER.
-`magit-status-setup-buffer' shows the status buffer in the selected window, so
-that is what the stand-in does; the sidebar's own refresh is left out."
+(defun godel-test-visit ()
+  "Press RET on the task at point.  Magit must not open; the sidebar's own
+refresh is left out."
   (cl-letf (((symbol-function 'magit-status-setup-buffer)
-             (lambda (_directory) (switch-to-buffer magit-buffer)))
+             (lambda (&rest _) (ert-fail "opening a task opened magit")))
             ((symbol-function 'godel-sidebar-sync) #'ignore))
     (godel-board-visit)))
 
-(ert-deftest godel-test-board-visit-keeps-the-layout ()
-  "RET in the sidebar of a workspace that is already sidebar | Claude | magit
-leaves it that way, with Claude selected and at its 60%."
-  (godel-test-with-claude-layout
-    (claude-code-ide--display-buffer-in-side-window claude)
-    (godel-test-with-board-in-sidebar
-      (let ((expected (mapcar #'buffer-name (list board claude magit-buffer))))
-        (should (equal (godel-test-layout-names) expected))
-        (godel-test-visit magit-buffer)
-        (should (equal (godel-test-layout-names) expected))
-        (should (eq (selected-window) (get-buffer-window claude)))
-        (should (godel-test-near-p (window-total-width (get-buffer-window claude))
-                                   (round (* 0.6 (- (godel-test-frame-columns) 12)))))))))
-
-(ert-deftest godel-test-board-visit-in-a-fresh-workspace ()
-  "RET where the main area shows something else and there is no Claude window
-yet: magit takes the main window and Claude opens between it and the sidebar."
-  (godel-test-with-claude-layout
-    (let ((scratch (get-buffer-create (godel-test-unique "*scratch-%s*"))))
-      (switch-to-buffer scratch)
+(ert-deftest godel-test-board-visit-shows-claude-alone ()
+  "RET gives Claude the whole main area, selected, whatever was there before:
+Claude and magit, Claude alone, magit alone, or some other buffer."
+  (dolist (start '(claude-and-magit claude magit other))
+    (godel-test-with-claude-layout
+      (unless (memq start '(magit other)) (claude-code-ide--display-buffer-in-side-window claude))
+      (when (eq start 'claude) (delete-window magit))
+      (when (eq start 'other)
+        (set-window-buffer magit (get-buffer-create (godel-test-unique "*scratch-%s*"))))
       (godel-test-with-board-in-sidebar
-        (should-not (get-buffer-window claude))
-        (should (equal (godel-test-layout-names)
-                       (mapcar #'buffer-name (list board scratch))))
-        (godel-test-visit magit-buffer)
-        (should (equal (godel-test-layout-names)
-                       (mapcar #'buffer-name (list board claude magit-buffer))))
-        (should-not (get-buffer-window scratch))
+        (godel-test-visit)
+        (should (equal (godel-test-layout-names) (mapcar #'buffer-name (list board claude))))
         (should (eq (selected-window) (get-buffer-window claude)))
-        (should (godel-test-near-p (window-total-width (get-buffer-window claude))
-                                   (round (* 0.6 (- (godel-test-frame-columns) 12)))))))))
+        (should (window-dedicated-p (selected-window)))
+        (should (= (window-total-width) (- (godel-test-frame-columns) 12)))))))
 
-(ert-deftest godel-test-board-visit-with-magit-closed ()
-  "RET when magit's window was closed and Claude fills the main area: magit
-takes that window for a moment, and Claude is split back in beside it."
+(ert-deftest godel-test-board-visit-while-the-session-resumes ()
+  "Until the session is back the task's files are shown.  Then Claude takes
+their window, or opens beside whatever you put there meanwhile (magit)."
+  (dolist (magit-meanwhile '(nil t))
+    (godel-test-with-claude-layout
+      (godel-test-with-board-in-sidebar
+        (let (show)
+          (cl-letf (((symbol-function 'godel-agent-buffer) #'ignore)
+                    ((symbol-function 'godel-agent-resumable-p) (lambda (_) t))
+                    ((symbol-function 'godel-agent-ensure-session)
+                     (lambda (_task callback) (setq show callback))))
+            (godel-test-visit))
+          (should (= (length (window-list nil 'no-minibuf)) 2))
+          (with-current-buffer (window-buffer (window-main-window))
+            (should (derived-mode-p 'dired-mode))
+            (should (file-equal-p default-directory worktree)))
+          ;; The launch itself shows Claude once, and puts the layout back.
+          (save-window-excursion (claude-code-ide--display-buffer-in-side-window claude))
+          (when magit-meanwhile (set-window-buffer (window-main-window) magit-buffer))
+          (funcall show claude)
+          (should (equal (godel-test-layout-names)
+                         (mapcar #'buffer-name
+                                 (if magit-meanwhile (list board claude magit-buffer)
+                                   (list board claude)))))
+          (should (eq (selected-window) (get-buffer-window claude))))))))
+
+(defmacro godel-test-with-magit-stub (&rest body)
+  "Run BODY with magit-status stood in for by `magit-buffer'.
+Like magit, it displays the buffer with `magit-display-buffer-function'."
+  (declare (indent 0))
+  `(cl-letf (((symbol-function 'magit-status-setup-buffer)
+              (lambda (directory)
+                (should (equal directory worktree))
+                (select-window (funcall magit-display-buffer-function magit-buffer)))))
+     ,@body))
+
+(ert-deftest godel-test-board-magit-opens-beside-claude ()
+  "SPC G g with Claude alone: magit opens on the right, selected, with Claude at
+its usual share.  Quitting it gives the area back to Claude, not a second view
+of the conversation."
   (godel-test-with-claude-layout
     (claude-code-ide--display-buffer-in-side-window claude)
     (delete-window magit)
-    (godel-test-with-board-in-sidebar
-      (should (equal (godel-test-layout-names) (mapcar #'buffer-name (list board claude))))
-      (godel-test-visit magit-buffer)
-      (should (equal (godel-test-layout-names)
-                     (mapcar #'buffer-name (list board claude magit-buffer))))
-      (should (eq (selected-window) (get-buffer-window claude))))))
+    (select-window (get-buffer-window claude))
+    (godel-test-with-workspaces (plist-get task :slug) nil
+      (godel-test-with-magit-stub
+        (godel-board-magit)
+        (should (equal (godel-test-layout-names)
+                       (mapcar #'buffer-name (list sidebar-buffer claude magit-buffer))))
+        (should (eq (window-buffer) magit-buffer))
+        (should (godel-test-near-p (window-total-width (get-buffer-window claude))
+                                   (round (* 0.6 (- (godel-test-frame-columns) 12)))))
+        (quit-window)
+        (should (equal (godel-test-layout-names)
+                       (mapcar #'buffer-name (list sidebar-buffer claude))))
+        (should (eq (selected-window) (get-buffer-window claude)))
+        ;; It follows the share `SPC c w' chose, even while Claude was alone.
+        (let ((my/claude-code-main-fraction 0.4))
+          (godel-board-magit)
+          (should (godel-test-near-p (window-total-width (get-buffer-window claude))
+                                     (round (* 0.4 (- (godel-test-frame-columns) 12))))))))))
+
+(ert-deftest godel-test-board-magit-uses-the-window-beside-claude ()
+  "SPC G g with a diff already beside Claude: magit takes the diff's window
+\(Doom's own rule would split it), and quitting magit shows the diff again."
+  (godel-test-with-claude-layout
+    (claude-code-ide--display-buffer-in-side-window claude)
+    (let ((diff (get-buffer-create (godel-test-unique "*diff-%s*"))))
+      (with-current-buffer diff (setq major-mode 'magit-diff-mode))
+      (set-window-buffer magit diff)
+      (select-window (get-buffer-window claude))
+      (godel-test-with-workspaces (plist-get task :slug) nil
+        (godel-test-with-magit-stub
+          (godel-board-magit)
+          (should (equal (godel-test-layout-names)
+                         (mapcar #'buffer-name (list sidebar-buffer claude magit-buffer))))
+          (quit-window)
+          (should (equal (godel-test-layout-names)
+                         (mapcar #'buffer-name (list sidebar-buffer claude diff)))))))))
+
+(ert-deftest godel-test-board-magit-refusals ()
+  "Outside a task's workspace, in a chat, or with the worktree gone, SPC G g says
+so and leaves the windows alone.  If magit itself fails, no window is left."
+  (godel-test-with-claude-layout
+    (claude-code-ide--display-buffer-in-side-window claude)
+    (delete-window magit)
+    (select-window (get-buffer-window claude))
+    (let ((chat (godel-task-create :title "c" :repo (godel-task-chat-root)))
+          (layout (godel-test-layout-names)))
+      (cl-flet ((refusal (workspace)
+                  (godel-test-with-workspaces workspace nil
+                    (prog1 (cadr (should-error (godel-board-magit)))
+                      (should (equal (godel-test-layout-names) layout))
+                      (should (eq (selected-window) (get-buffer-window claude)))))))
+        (should (string-match-p "not in a task" (refusal "main")))
+        (should (string-match-p "is a chat" (refusal (plist-get chat :slug))))
+        (cl-letf (((symbol-function 'magit-status-setup-buffer) (lambda (_) (error "Boom"))))
+          (should (equal (refusal (plist-get task :slug)) "Boom")))
+        (delete-directory worktree t)
+        (should (string-match-p "worktree is gone" (refusal (plist-get task :slug))))))))
 
 (ert-deftest godel-test-board-diff-never-takes-claudes-window ()
   "d in the sidebar shows the diff beside Claude, not in place of it: in
@@ -3407,14 +3493,20 @@ magit's window when there is one, otherwise in a split of Claude's own."
                          (mapcar #'buffer-name (list board claude diff))))
           (should (eq (window-buffer (get-buffer-window claude)) claude))
           (should (eq (selected-window) (get-buffer-window diff)))
-          ;; With magit open the diff took its window; without, it's one more.
+          ;; With magit open the diff took its window; without, it's one more,
+          ;; which goes away again with the diff.
           (should (= (length (window-list nil 'no-minibuf))
-                     (if magit-open windows (1+ windows)))))))))
+                     (if magit-open windows (1+ windows))))
+          (unless magit-open
+            (quit-window)
+            (should (equal (godel-test-layout-names)
+                           (mapcar #'buffer-name (list board claude))))
+            (should (eq (selected-window) sidebar))))))))
 
 (ert-deftest godel-test-board-select-content-window ()
-  "The diff from the sidebar must never take Claude's window: with magit's
-window gone, Claude's is split and the new half is used.  Visit (non-strict)
-may take Claude's, since it splits it back in afterwards."
+  "Visiting a task takes over the main area: the window that isn't Claude's if
+there is one, else Claude's own, since Claude is shown again afterwards.  What
+opens beside Claude never takes its window: with no other, Claude's is split."
   (godel-test-killing-new-buffers
     (save-window-excursion
       (delete-other-windows)
@@ -3427,24 +3519,26 @@ may take Claude's, since it splits it back in afterwards."
         (let ((claude-window (get-buffer-window claude)))
           (set-window-dedicated-p claude-window t)
           (select-window side)
-          ;; Non-strict: Claude's own window, undedicated.
+          ;; Claude's own window, undedicated.
           (godel-board--select-content-window)
           (should (eq (selected-window) claude-window))
           (should-not (window-dedicated-p claude-window))
-          ;; Strict: a new window, not Claude's.
+          ;; Beside Claude: a new window.
           (select-window side)
-          (godel-board--select-content-window t)
+          (godel-board--show-beside-claude (lambda () (switch-to-buffer magit)))
+          (should (eq (window-buffer) magit))
           (should-not (eq (selected-window) claude-window))
           (should (eq (window-buffer claude-window) claude))
-          (should-not (window-dedicated-p (selected-window)))
-          (should-not (window-parameter (selected-window) 'window-side))
-          ;; With a non-Claude window around, strict just uses it.
-          (switch-to-buffer magit)
-          (select-window side)
-          (let ((before (length (window-list))))
-            (godel-board--select-content-window t)
-            (should (eq (window-buffer (selected-window)) magit))
-            (should (= (length (window-list)) before))))))))
+          (should-not (window-dedicated-p))
+          (should-not (window-parameter nil 'window-side))
+          ;; Now that there is a window beside Claude, both just use it.
+          (let ((beside (selected-window)) (before (length (window-list))))
+            (dolist (select (list #'godel-board--select-content-window
+                                  (lambda () (godel-board--show-beside-claude #'ignore))))
+              (select-window side)
+              (funcall select)
+              (should (eq (selected-window) beside))
+              (should (= (length (window-list)) before)))))))))
 
 (ert-deftest godel-test-walkthrough-show-location-beside-claude ()
   "The file opens in the window that isn't Claude, and Claude's window keeps
@@ -3476,6 +3570,28 @@ the conversation."
         (when (overlayp godel-reviewer--focus-overlay) (delete-overlay godel-reviewer--focus-overlay))
         (dolist (b (list review author magit)) (when (buffer-live-p b) (kill-buffer b)))
         (when-let* ((b (get-file-buffer (expand-file-name "app.py" wt)))) (kill-buffer b))))))
+
+(ert-deftest godel-test-walkthrough-show-location-with-claude-alone ()
+  "With nothing beside Claude, the file opens in a new window to its right: not
+in Claude's window, nor in a new frame (every other window is dedicated)."
+  (godel-test-with-claude-layout
+    (claude-code-ide--display-buffer-in-side-window claude)
+    (delete-window magit)
+    (claude-code-ide--display-buffer-in-side-window review)
+    (select-window (get-buffer-window review))
+    (let ((frames (length (frame-list)))
+          (path (expand-file-name "app.py" worktree)))
+      (unwind-protect
+          (progn
+            (dotimes (_ 2)              ; the second one reuses the window
+              (godel-reviewer--show path 4 5 review)
+              (should (equal (godel-test-layout-names)
+                             (mapcar #'buffer-name
+                                     (list sidebar-buffer claude (get-file-buffer path) review)))))
+            (should (eq (window-buffer) review))
+            (should (= (length (frame-list)) frames)))
+        (when (overlayp godel-reviewer--focus-overlay)
+          (delete-overlay godel-reviewer--focus-overlay))))))
 
 (ert-deftest godel-test-review-history ()
   (godel-test-with-env
@@ -3667,6 +3783,170 @@ the conversation."
       (should (member "--model=notdiamond[1m]"
                       (funcall (oref (get 'godel-new-task-menu 'transient--prefix) default-value)))))))
 
+;;;; Chats: tasks without a repository
+
+(defun godel-test-chat (&rest props)
+  "Create a chat (in the test's `godel-directory') with its folder."
+  (let ((chat (apply #'godel-task-create :title "Ask about X" :repo (godel-task-chat-root) props)))
+    (make-directory (plist-get chat :worktree) t)
+    chat))
+
+(ert-deftest godel-test-new-task-asks-chat-or-project ()
+  "n offers a chat (c) and a project (p).  p is what n used to do: straight to
+the menu for the repo at point.  c needs no repo, so its menu has no base branch."
+  (godel-test-with-env
+    (let ((repo (godel-test-repo (expand-file-name "repo" tmp)))
+          (godel-new--project nil) (godel-new--repo nil)
+          menus)
+      (cl-letf (((symbol-function 'transient-setup) (lambda (name &rest _) (push name menus))))
+        (cl-flet ((press (key) (call-interactively
+                                (plist-get (cdr (transient-get-suffix 'godel-new-kind-menu key))
+                                           :command)))
+                  (defaults () (funcall (oref (get 'godel-new-task-menu 'transient--prefix)
+                                              default-value)))
+                  (offers-base () (not (funcall (plist-get (cdr (transient-get-suffix
+                                                                 'godel-new-task-menu "-b"))
+                                                           :if-not)))))
+          (godel-new-task repo)
+          (should (equal menus '(godel-new-kind-menu)))
+          (press "p")
+          (should (equal menus '(godel-new-task-menu godel-new-kind-menu)))
+          (should (equal godel-new--repo repo))
+          (should (member "--base=main" (defaults)))
+          (should (offers-base))
+          (press "c")
+          (should (equal (car menus) 'godel-new-task-menu))
+          (should (equal godel-new--repo (godel-task-chat-root)))
+          (should (equal (defaults) '("--model=notdiamond[1m]" "--effort=medium")))
+          (should-not (offers-base)))))))
+
+(ert-deftest godel-test-chat-create ()
+  "Submitting a chat's prompt makes its folder under chats/ in `godel-directory'
+and starts Claude there, without git; it is saved and found like any task."
+  (godel-test-with-env
+    (let (started)
+      (cl-letf (((symbol-function 'godel-agent-start) (lambda (task &rest _) (push task started))))
+        (godel-new--create (godel-task-chat-root) '(:base nil :model "sonnet" :effort "low")
+                           "Ask about X\nWhat is X?"))
+      (let* ((chat (car started)) (folder (plist-get chat :worktree)) (id (plist-get chat :id)))
+        (should (= (length started) 1))
+        (should (godel-task-chat-p chat))
+        (should (equal (plist-get chat :pending-prompt) "What is X?"))
+        (should-not (plist-get chat :branch))
+        (should (file-directory-p folder))
+        (should (directory-empty-p folder))
+        (should (equal (file-name-directory (directory-file-name folder))
+                       (expand-file-name "chats/" godel-directory)))
+        ;; The name config.el's layout recognises as a task's main session.
+        (should (string-prefix-p "*claude-code[chats/ask-about-x-" (godel-agent-buffer-name folder)))
+        ;; Still there after a restart.
+        (clrhash godel-task--tasks)
+        (setq godel-task--loaded-repos nil)
+        (godel-task-load-all)
+        (should (equal (plist-get (godel-task-by-directory folder) :id) id))))))
+
+(ert-deftest godel-test-chat-stop-is-idle ()
+  "A chat has no base to compare with: a finished turn leaves it idle, even with
+files in its folder."
+  (godel-test-with-env
+    (let* ((chat (godel-test-chat :session-id "s1" :state 'working)))
+      (write-region "x" nil (expand-file-name "note.txt" (plist-get chat :worktree)) nil 'silent)
+      (godel-status-event "Stop" (godel-test-payload
+                                  '((session_id . "s1") (last_assistant_message . "Done"))))
+      (let ((chat (godel-task-get (plist-get chat :id))))
+        (should (eq (plist-get chat :state) 'idle))
+        (should (equal (plist-get chat :last-event) "Done"))
+        (should-not (plist-get chat :diffstat))))))
+
+(ert-deftest godel-test-chat-refuses-git-commands ()
+  "Diff, reviews and shipping need a repository; on a chat they say so at once."
+  (godel-test-with-env
+    (let ((chat (godel-test-chat)))
+      (dolist (command (list #'godel-review-diff #'godel-reviewer-run
+                             #'godel-reviewer-walkthrough #'godel-ship))
+        (should (string-match-p "is a chat" (cadr (should-error (funcall command chat)
+                                                                :type 'user-error))))))))
+
+(ert-deftest godel-test-chat-on-the-board ()
+  "Chats are grouped under \"chats\", with their folder in the details and no
+branch; n and i there don't take the chats' folder for a repository."
+  (godel-test-with-env
+    (let* ((repo (godel-test-repo (expand-file-name "repo" tmp)))
+           (chat (godel-test-chat)))
+      (godel-task-create :title "In a repo" :repo repo :base "main")
+      (with-temp-buffer
+        (godel-board-mode)
+        (setq godel-board--expanded (list (plist-get chat :id)))
+        (godel-board--render)
+        (should (godel-test-text-order-p "chats" "Ask about X" "folder" "repo" "In a repo"))
+        (should-not (string-match-p "branch" (buffer-substring (point-min)
+                                                               (progn (goto-char (point-min))
+                                                                      (search-forward "In a repo")))))
+        (dolist (at '("chats" "Ask about X"))
+          (goto-char (point-min))
+          (search-forward at)
+          (should-not (godel-board--repo-at-point)))
+        (search-forward "In a repo")
+        (should (equal (godel-board--repo-at-point) repo))))))
+
+(ert-deftest godel-test-chat-teardown ()
+  "x on a chat deletes its folder, after saying so if there's anything in it."
+  (dolist (files '(nil t))
+    (dolist (answer '(nil t))
+      (godel-test-with-env
+        (let* ((delete-by-moving-to-trash nil)
+               (chat (godel-test-chat)) (id (plist-get chat :id))
+               (folder (plist-get chat :worktree))
+               asked)
+          (when files (write-region "x" nil (expand-file-name "note.txt" folder) nil 'silent))
+          (cl-letf (((symbol-function 'godel-board--task) (lambda () chat))
+                    ((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt asked) answer)))
+            (godel-board-teardown))
+          (should (= (length asked) 1))
+          (should (eq (and (string-match-p "will be LOST" (car asked)) t) files))
+          (should (eq (file-directory-p folder) (not answer)))
+          (should (eq (and (godel-task-get id) t) (not answer)))
+          (should (file-directory-p (godel-task-chat-root))))))))
+
+(ert-deftest godel-test-trust-answered-for-new-chats-only ()
+  "A new chat's folder is empty and godel's own, so the trust dialog is answered
+without asking you; a repository, or a chat with files in it, is asked about."
+  (godel-test-with-env
+    (let* ((repo (godel-test-repo (expand-file-name "repo" tmp)))
+           (new (godel-test-chat)) (used (godel-test-chat))
+           (project (godel-task-create :title "p" :repo repo :base "main"))
+           asked answered)
+      (write-region "x" nil (expand-file-name "note.txt" (plist-get used :worktree)) nil 'silent)
+      (cl-letf (((symbol-function 'godel-agent-buffer) (lambda (_) (current-buffer)))
+                ((symbol-function 'godel-tui-wait)
+                 (lambda (_buffer _predicate _timeout callback) (funcall callback "dialog")))
+                ((symbol-function 'godel-agent--answer-trust) (lambda (id _) (push id answered)))
+                ((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt asked) t)))
+        (godel-agent--watch-trust (plist-get new :id))
+        (should-not asked)
+        (godel-agent--watch-trust (plist-get used :id))
+        (should (string-match-p (regexp-quote (plist-get used :slug)) (car asked)))
+        (godel-agent--watch-trust (plist-get project :id))
+        (should (= (length asked) 2)))
+      (should (equal (reverse answered)
+                     (mapcar (lambda (task) (plist-get task :id)) (list new used project)))))))
+
+(ert-deftest godel-test-trust-answer-repeats-a-dropped-key ()
+  "Claude's dialog drops keys pressed just after it appears.  \"down\" is pressed
+again until the cursor moves, then Return once; after enough tries, give up."
+  (godel-test-with-env
+    (let* ((id (plist-get (godel-test-chat) :id)))
+      (dolist (case '((2 . ("down" "down" "down" "return")) (99 . ("down" "down" "down" "down" "down" "down"))))
+        (let ((dropped (car case)) keys)
+          (with-temp-buffer
+            (cl-letf (((symbol-function 'ghostel-send-key) (lambda (key &rest _) (push key keys)))
+                      ((symbol-function 'godel-tui-wait)
+                       (lambda (_buffer _predicate _timeout callback)
+                         (funcall callback (and (>= (cl-decf dropped) -1) (< dropped 0) "on Yes")))))
+              (godel-agent--answer-trust id (current-buffer))))
+          (should (equal (reverse keys) (cdr case)))
+          (should (eq (eq (plist-get (godel-task-get id) :state) 'stopped) (= (car case) 99))))))))
+
 ;;;; TUI
 
 (ert-deftest godel-test-tui-predicates ()
@@ -3680,6 +3960,12 @@ the conversation."
     (should (godel-tui-trust-dialog-p trust))
     (should-not (godel-tui-trust-cursor-on-yes-p trust))
     (should (godel-tui-trust-cursor-on-yes-p trust-yes))
+    ;; In a git repository the option says "repository" (Claude 2.1.358).
+    (cl-flet ((in-repo (text) (string-replace "this folder" "this repository" text)))
+      (should (godel-tui-trust-dialog-p (in-repo trust)))
+      (should-not (godel-tui-trust-cursor-on-yes-p (in-repo trust)))
+      (should (godel-tui-trust-cursor-on-yes-p (in-repo trust-yes)))
+      (should-not (godel-tui-input-ready-p (in-repo trust))))
     (should (godel-tui-input-ready-p input))
     (should-not (godel-tui-input-ready-p trust))
     (should-not (godel-tui-input-ready-p picker))))

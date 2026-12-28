@@ -7,6 +7,11 @@
 ;; and git never commits.  `godel-task-repos-file' remembers which repos have
 ;; godel tasks so the board can show all of them.
 ;;
+;; A chat is a task without a repository: a Claude session in a folder of its
+;; own under `godel-task-chat-root'.  That root stands in for the repo (it is
+;; the chat's :repo, and the board groups chats under it), and a chat has no
+;; :branch or :base.  `godel-task-chat-p' tells the two apart.
+;;
 ;; Every change goes through `godel-task-update', which saves the repo's
 ;; store and runs `godel-event-functions'.
 
@@ -79,14 +84,36 @@ worktrees of a repo map to the same root."
        common))))
 
 (defun godel-task-store-dir (repo)
-  "Directory holding godel's per-repo files for REPO."
-  (let ((common (godel-task--git repo "rev-parse" "--path-format=absolute"
-                                 "--git-common-dir")))
-    (unless common (error "godel: %s is not a git repository" repo))
-    (file-name-as-directory (expand-file-name "godel" common))))
+  "Directory holding godel's per-repo files for REPO.
+For the chats it is a hidden folder next to them."
+  (if (godel-task-chat-root-p repo)
+      (file-name-as-directory (expand-file-name ".godel" repo))
+    (let ((common (godel-task--git repo "rev-parse" "--path-format=absolute"
+                                   "--git-common-dir")))
+      (unless common (error "godel: %s is not a git repository" repo))
+      (file-name-as-directory (expand-file-name "godel" common)))))
 
 (defun godel-task--store-file (repo)
   (expand-file-name "tasks.eld" (godel-task-store-dir repo)))
+
+;;;; Chats
+
+(defun godel-task-chat-root ()
+  "Directory whose subfolders are the chats, one each (named by slug)."
+  (file-name-as-directory (expand-file-name "chats" godel-directory)))
+
+(defun godel-task-chat-root-p (repo)
+  "Non-nil if REPO is the folder of chats rather than a git repository."
+  (and repo (equal (file-name-as-directory (expand-file-name repo)) (godel-task-chat-root))))
+
+(defun godel-task-chat-p (task)
+  "Non-nil if TASK is a chat: a session without a git repository."
+  (godel-task-chat-root-p (plist-get task :repo)))
+
+(defun godel-task-require-repo (task)
+  "Signal a `user-error' if TASK is a chat, which has no git repository."
+  (when (godel-task-chat-p task)
+    (user-error "godel: %s is a chat; it has no git repository" (plist-get task :id))))
 
 ;;;; Reading and writing
 
@@ -204,15 +231,19 @@ and `claude --resume' on it exits with \"No conversation found\"."
 (defun godel-task-create (&rest props)
   "Create a task from PROPS, save it and return it.
 PROPS must include :title and :repo.  :id, :slug, :branch, :worktree,
-:state and :created are filled in when missing."
+:state and :created are filled in when missing.  A chat (:repo is
+`godel-task-chat-root') gets no branch, and its :worktree is its folder."
   (let* ((repo (file-name-as-directory (expand-file-name (plist-get props :repo))))
          (slug (or (plist-get props :slug) (godel-task-slug (plist-get props :title))))
          (repo-name (file-name-nondirectory (directory-file-name repo)))
+         (chat (godel-task-chat-root-p repo))
          (defaults (list :id slug :slug slug
-                         :branch (concat "godel/" slug)
+                         :branch (unless chat (concat "godel/" slug))
                          :worktree (file-name-as-directory
-                                    (expand-file-name (concat repo-name "/" slug)
-                                                      godel-worktree-root))
+                                    (if chat
+                                        (expand-file-name slug repo)
+                                      (expand-file-name (concat repo-name "/" slug)
+                                                        godel-worktree-root)))
                          :state 'setting-up
                          :created (float-time)))
          (task (plist-put (godel-task--normalise (append props defaults)) :repo repo)))

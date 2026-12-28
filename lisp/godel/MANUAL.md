@@ -41,8 +41,8 @@ godel lives in `lisp/godel/` of the Doom config and is loaded from
 ```elisp
 (add-to-list 'load-path (expand-file-name "lisp/godel" doom-user-dir))
 (use-package! godel
-  :commands (godel-board godel-new-task godel-sidebar-toggle godel-review-comment
-             godel-review-delete-comment-at-point
+  :commands (godel-board godel-new-task godel-sidebar-toggle godel-board-magit
+             godel-review-comment godel-review-delete-comment-at-point
              godel-review-menu godel-import-worktree godel-refresh-model-options)
   :config (godel-mode 1))
 ```
@@ -73,8 +73,16 @@ worktree on its own branch (`godel/<slug>`), and a Claude session in that
 worktree. One task, one worktree, one branch, one author session, so agents
 can work in parallel without touching each other's files.
 
+**A chat** is a task without a repository: a Claude session in a new, empty
+folder of its own, for work that doesn't belong to a project. It appears on
+the board like any task, under `chats`. It has no branch, so there is nothing
+to diff, review or ship, and it is never "needs review": when the agent
+finishes a turn, the chat is idle.
+
 **Where things live:**
 - Worktrees: `~/.godel/worktrees/<repo>/<slug>/`.
+- Chats: `~/.godel/chats/<slug>/`, one folder each. Their task list and
+  drafts are in `~/.godel/chats/.godel/`.
 - Tasks: in the repo's git directory (`.git/godel/tasks.eld`), shared by
   all its worktrees and never committed. Drafts of what you type are next
   to it in `godel/drafts/`.
@@ -107,12 +115,13 @@ session and checks that the session really runs on the chosen model.
 
 ## A typical task
 
-1. `SPC G n`, press `c`, write the title on the first line and the prompt
-   below it, `:wq`. You stay where you are; the task appears on the board
-   as setting up, then working.
+1. `SPC G n`, press `p` (project), then `c` (compose), write the title on the
+   first line and the prompt below it, `:wq`. You stay where you are; the task
+   appears on the board as setting up, then working.
 2. `SPC G a` shows the board. When the task turns **needs review** (and you
-   get a notification), `RET` opens it: the sidebar on the far left, then the
-   Claude session, then the worktree's magit status.
+   get a notification), `RET` opens it: the sidebar on the far left, and the
+   Claude session in the rest of the frame. `SPC G g` opens the worktree's
+   magit status to the right of Claude.
 3. `d` (on the board) or `SPC G v d` (in the task) shows the diff. `C` on a
    line or selection adds a comment.
 4. `SPC G v s` sends your comments to the agent as one message. It works
@@ -166,9 +175,9 @@ draft, **cyan** merged, **red** closed without merging.
 
 | Key | Action |
 |---|---|
-| `RET` | Open the task (its workspace: sidebar, Claude, then magit, left to right); resumes the session if it isn't running |
+| `RET` | Open the task (its workspace: the sidebar and Claude); resumes the session if it isn't running |
 | `TAB` | Expand a task (id, branch, worktree, model, changes, PR, comments, review, last message, session), or collapse a repo |
-| `n` | New task, in the repo at point |
+| `n` | New task: `c` for a chat, `p` for a project task in the repo at point |
 | `m` | Send the agent a message (typed in the minibuffer) |
 | `R` | Restart or resume the session, choosing the model and effort again |
 | `x` | Tear down the task (see [Tearing down](#tearing-down)) |
@@ -209,14 +218,18 @@ everywhere until you press `SPC G o` again.
 
 ## Starting a task
 
-`SPC G n` anywhere, or `n` on the board (in the repo at point). Outside a
-repo, godel asks which repo.
+`SPC G n` anywhere, or `n` on the board, asks what kind of task you want:
 
-**The new-task menu:**
+| Key | Kind |
+|---|---|
+| `c` | **Chat**: a session without a repository |
+| `p` | **Project**: a task in the current repo (on the board, the repo at point). Outside a repo, godel asks which repo |
+
+**The new-task menu** comes next:
 
 | Key | Option |
 |---|---|
-| `-b` | Base branch (completion over the repo's branches) |
+| `-b` | Base branch (completion over the repo's branches). Not shown for a chat |
 | `-m` | Model, with descriptions (the same list as Claude's `/model`) |
 | `-e` | Effort (the levels the model supports; default medium). Not Diamond gets it too, though for now the router picks effort itself |
 | `-p` | Permission mode (default: Claude's own) |
@@ -232,7 +245,9 @@ time.
 created, the setup script runs, Claude starts on the chosen model, the
 model is checked, and the prompt is sent. The first time Claude runs in a
 repo it asks whether to trust the folder; godel asks you in the minibuffer
-("Trust <repo> for Claude?") and answers for you.
+("Trust <repo> for Claude?") and answers for you. For a chat, godel only
+creates the folder, and since that is new and empty it tells Claude to trust
+it without asking you.
 
 **The model list** comes from Claude itself and refreshes when Claude Code
 or notdiamond update. `SPC G M` refreshes it by hand. A model other than
@@ -250,9 +265,18 @@ base branch and a title, and adds it without a session; `R` starts one.
 **Opening it.** `RET` on the board or sidebar, or switching to its
 workspace. If the session isn't running (after an Emacs restart, say), it's
 resumed with its conversation, on the task's model. It takes a couple of
-seconds. The Claude window sits between the sidebar and magit; `SPC c w` toggles its width
-(60% or 40% of the space right of the sidebar). It is an ordinary window, so `SPC w o`
-closes it like any other; `SPC c t` brings it back. While Claude's own edit is shown as a
+seconds; until then (or if there is no session to resume) you see the
+task's files. Claude has all the space right of the sidebar.
+
+**Magit** is hidden until you ask for it. `SPC G g` in the task's workspace
+opens the worktree's magit status to the right of Claude and selects it; `q`
+there closes it again, and `RET` on the board or sidebar always goes back to
+Claude alone. A chat has no repository, so there `SPC G g` just says so.
+
+**Claude's window.** While magit, a diff or a file is open beside it, Claude
+gets 60% of the space right of the sidebar; `SPC c w` toggles that between 60%
+and 40%. It is an ordinary window, so `SPC w o` in another window
+closes it; `SPC c t` hides it and brings it back. While Claude's own edit is shown as a
 diff, Claude gets 30% of the frame (`my/claude-code-ediff-fraction`) so the diff has room. Claude sessions outside godel
 tasks, and the walkthrough, keep the usual right-hand window (`SPC c w` switches those
 between 150 and 100 columns).
@@ -276,10 +300,15 @@ idle tasks keep their state. Opening a task resumes it.
 work, then stops the session, closes the workspace, runs the teardown
 script, removes the worktree and forgets the task. **The branch is kept.**
 
+A chat has no branch to keep: `x` deletes its folder with everything in it. If
+the folder isn't empty, godel says that its files will be lost before you
+confirm.
+
 ## Reviewing
 
 Everything is in the **review menu**: `v` on the board, or `SPC G v` in a
-task's diff or files.
+task's diff or files. The diff, reviews, walkthroughs and shipping need a
+repository, so they aren't available for chats.
 
 | Key | Action |
 |---|---|
@@ -524,7 +553,7 @@ repo (not from the board).
 | `godel-ship-check-interval` | `300` | Seconds between PR state checks (`nil`: only on the board) |
 | `godel-gh-program` | `"gh"` | The GitHub CLI |
 | `godel-worktree-root` | `~/.godel/worktrees/` | Where task worktrees go |
-| `godel-directory` | `~/.godel/` | godel's own files (caches, repo list) |
+| `godel-directory` | `~/.godel/` | godel's own files (caches, repo list) and the chats (in `chats/`) |
 | `godel-claude-program` | `"notdiamond-claude"` | Program that starts sessions |
 | `godel-claude-binary` | `~/.local/bin/claude` | The real Claude binary (only its version is read) |
 | `godel-notdiamond-program` | `notdiamond` | The notdiamond CLI (proxy status and start) |
@@ -597,8 +626,9 @@ the Claude session in `*claude-code[<repo>/<slug>]*`.
 | Key | Action |
 |---|---|
 | `SPC G a` | Board |
-| `SPC G n` | New task |
+| `SPC G n` | New task (`c` chat, `p` project) |
 | `SPC G o` | Toggle the sidebar |
+| `SPC G g` | Magit, to the right of Claude (in a task's workspace) |
 | `SPC G i` | Import an existing worktree as a task |
 | `SPC G M` | Refresh the model list |
 | `SPC G c` | Comment on the line or selection (in a task's diff or files) |
