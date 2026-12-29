@@ -118,8 +118,7 @@ The model goes back to the harness's default; the base branch stays."
                        "harness: Pi (runs every tool without asking)"
                      "harness: Claude")))
    ("-m" "model" "--model=" :reader godel-new--read-model :always-read t)
-   ;; Every Claude model gets it, Not Diamond too (see PLAN.md); in Pi, Not
-   ;; Diamond doesn't (`godel-pi-launch').
+   ;; Every model gets it, Not Diamond too (see PLAN.md).
    ("-e" "effort" "--effort=" :reader godel-new--read-effort :always-read t)
    ("-p" "permission mode" "--permission-mode="
     :choices ("default" "acceptEdits" "plan" "auto") :if-not godel-new--pi-p)

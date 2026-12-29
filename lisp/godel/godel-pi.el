@@ -245,6 +245,8 @@ log without any sign of it."
 (defconst godel-pi--router-entry
   '(:value "anthropic/notdiamond" :name "Not Diamond" :harness pi
     :description "Routes each turn to the best model and effort"
+    ;; Pi only has the top two levels for models that map them.
+    :efforts ("low" "medium" "high")
     :resolved "anthropic/notdiamond"))
 
 (defun godel-pi-cache-file ()
@@ -368,14 +370,13 @@ new list (or nil on failure)."
 (defun godel-pi-launch (entry effort)
   "The launch settings for Pi model ENTRY with EFFORT, as a plist.
 Like `godel-models-launch-env''s, but without :env: that needs the keys, so
-it is made when the process starts (`godel-pi--env').  Not Diamond gets no
-effort: it picks one for each turn, and its integration asks for Pi's to be
-left alone."
+it is made when the process starts (`godel-pi--env').  Not Diamond gets the
+effort too, as in Claude, but for now the router picks one for each turn."
   (cl-check-type effort (or null string))
   (let ((value (plist-get entry :value)))
     (list :harness 'pi
           :args (append (list "--model" value)
-                        (and effort (not (godel-pi-router-p value)) (list "--thinking" effort)))
+                        (and effort (list "--thinking" effort)))
           :expect (plist-get entry :resolved))))
 
 (defun godel-pi-author-args (task launch trust)

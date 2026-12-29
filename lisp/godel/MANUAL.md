@@ -346,7 +346,7 @@ If something is missing, the task's row says what when you start it.
 | Cost | your Claude login | billed per token to your API keys |
 | Claude models and Not Diamond | through the Not Diamond proxy | the same |
 | OpenAI and Gemini models | none | directly to the provider: no routing, and no `SPC G l` log |
-| Effort with Not Diamond | passed on | not used; the router picks it |
+| Effort with Not Diamond | passed on; for now the router picks it itself | the same, with low, medium and high to choose from |
 | Messages from godel (`m`, feedback) | typed into its input box | handed over directly: a draft you're typing stays, and if Pi is busy they wait for the turn to end |
 | Interrupting | `SPC c e` | the same |
 | Trust | asked about every new repo | only asked if the repo has its own Pi settings, extensions or skills |

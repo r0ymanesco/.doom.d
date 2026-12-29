@@ -95,8 +95,8 @@ Dated, special and retired ones are hidden."
           (should (equal (cadr (member "--extension" args)) godel-pi-extension))
           (should (file-exists-p godel-pi-extension))
           (dolist (flag '("--tools" "--approve" "--no-approve")) (should-not (member flag args))))
-        ;; The router picks the effort itself.
-        (should-not (member "--thinking" (args "anthropic/notdiamond")))
+        ;; The router gets it too, though it still picks the effort itself.
+        (should (equal (cadr (member "--thinking" (args "anthropic/notdiamond"))) "high"))
         (should (member "--approve" (args "openai/gpt-5.4" 'approve)))
         (should (member "--no-approve" (args "openai/gpt-5.4" 'ignore)))
         (should (equal (cadr (member "--tools" (args "openai/gpt-5.4" nil :permission-mode "plan")))
@@ -348,7 +348,7 @@ Dated, special and retired ones are hidden."
   (godel-pi-test-with-env
     (cl-flet ((label (&rest props) (godel-board--model-label props)))
       (should (equal (label :harness 'pi :model "openai/gpt-5.4" :effort "high") "Pi · GPT-5.4/high"))
-      (should (equal (label :harness 'pi :model "anthropic/notdiamond" :effort "high") "Pi · Not Diamond"))
+      (should (equal (label :harness 'pi :model "anthropic/notdiamond" :effort "high") "Pi · Not Diamond/high"))
       ;; Nothing the board commonly shows is cut off.
       (dolist (text '("CC · Not Diamond/medium" "Pi · GPT-6.3 Astra/medium"))
         (should (<= (string-width text) godel-board--model-width)))

@@ -533,8 +533,7 @@ the PR's state, see Ship), harness (`CC` or `Pi`) and model/effort, the last eve
 (independent review progress or findings, see Independent reviewer; or a
 ship draft in progress, see Ship), and the time since the task last changed.
 The effort is shown for every model, Not Diamond included, as the session is
-launched with it: the task's, else `godel-default-effort` (except in Pi, which
-doesn't pass it on). The column is 25 wide, enough for "Pi · GPT-6.3 Astra/medium". The sidebar has no model column; the
+launched with it: the task's, else `godel-default-effort`. The column is 25 wide, enough for "Pi · GPT-6.3 Astra/medium". The sidebar has no model column; the
 `model:` line in a task's `TAB` details shows the same label.
 
 Keys (the same in the sidebar):

@@ -133,12 +133,11 @@ board) removes plain `face' properties when it fontifies."
   "TASK's harness, model and effort, e.g. \"CC · Sonnet/high\".
 \"CC\" is Claude Code, \"Pi\" is Pi.  The effort is the one the session is
 launched with: the task's, else `godel-default-effort'.  Not Diamond gets it
-too (see PLAN.md), but not in Pi."
-  (let ((m (godel-models-find (plist-get task :model)))
-        (pi (godel-task-pi-p task)))
-    (concat (if pi "Pi · " "CC · ")
+too (see PLAN.md)."
+  (let ((m (godel-models-find (plist-get task :model))))
+    (concat (if (godel-task-pi-p task) "Pi · " "CC · ")
             (if m (plist-get m :name) (or (plist-get task :model) "?"))
-            (when (and m (not (and pi (godel-models-router-p m))))
+            (when m
               (concat "/" (or (plist-get task :effort) godel-default-effort))))))
 
 (defun godel-board--repo-name (task)
@@ -723,10 +722,8 @@ task's harness are offered, unless there is no conversation yet."
          (godel-new--harness (if (godel-task-has-conversation-p task) (godel-task-harness task) 'any))
          (model (godel-new--read-model "Model: " nil nil))
          (entry (godel-models-find model))
-         (current (or (plist-get task :effort) godel-default-effort))
-         (effort (if (and (eq (plist-get entry :harness) 'pi) (godel-models-router-p entry))
-                     current            ; not used
-                   (completing-read "Effort: " (godel-models-efforts entry) nil t nil nil current)))
+         (effort (completing-read "Effort: " (godel-models-efforts entry) nil t nil nil
+                                  (or (plist-get task :effort) godel-default-effort)))
          ;; Resume if the conversation was saved; reusing the ID for a fresh
          ;; start would be rejected.  A session stopped before its first
          ;; message has no conversation, and resuming it would fail.
