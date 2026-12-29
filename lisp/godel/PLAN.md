@@ -380,7 +380,7 @@ arguments; checked on the real task stores, 2026-11-18: no Not Diamond task
 has one), and `R` stored none for it either. The one path that did store one
 is `godel-import-worktree`, which saves `godel-default-effort` with the
 default model: a Not Diamond task imported before the default became `medium`
-has `"high"`, shown on the board as `Not Diamond/high` and passed as
+has `"high"`, shown on the board as `CC · Not Diamond/high` and passed as
 `--effort high` on its next start or resume. Nobody chose it. Change it with
 `R` (the router ignores it for now). There's no automatic migration: a stored
 `"high"` on a Not Diamond task can't be told apart from one chosen since.
@@ -515,26 +515,26 @@ godel · 5 tasks in 2 repos      n new · RET open · m message · R restart · 
 
 ▾ doom  ~/.config/doom                                                         ●1 ◐1 ✓1
     Needs attention (1)
-      ● Fix ivy multi-select           Opus/high          permission: Bash(npm test)              3m
+      ● Fix ivy multi-select           CC · Opus/high            permission: Bash(npm test)              3m
     Working (1)
-      ◐ Add tab badges                 Not Diamond/medium Edit(config.el)   ⟳ reviewing 18s · Grep 1m
+      ◐ Add tab badges                 CC · Not Diamond/medium   Edit(config.el)   ⟳ reviewing 18s · Grep 1m
     Needs review (1)
-      ✓ Hello file               #12   Haiku/low          PR opened: https://github.com/…         5m
+      ✓ Hello file               #12   CC · Haiku/low            PR opened: https://github.com/…         5m
 
 ▾ notdiamond-code-proxy  ~/code/notdiamond-code-proxy                             ◐1 ○1
     Working (1)
-      ◐ Retry 429s                     Sonnet/high        Bash(go test ./...)                    30s
+      ◐ Retry 429s                     CC · Sonnet/high          Bash(go test ./...)                    30s
     Idle (1)
-      ○ Bump deps                      Not Diamond/xhigh  Done.                                   2h
+      ○ Bump deps                      CC · Not Diamond/xhigh    Done.                                   2h
 ```
 
 Columns: state icon, title, the PR number if the task has one (coloured by
-the PR's state, see Ship), model/effort, the last event, a badge
+the PR's state, see Ship), harness (`CC` or `Pi`) and model/effort, the last event, a badge
 (independent review progress or findings, see Independent reviewer; or a
 ship draft in progress, see Ship), and the time since the task last changed.
 The effort is shown for every model, Not Diamond included, as the session is
-launched with it: the task's, else `godel-default-effort`. The column is 18
-wide, enough for "Not Diamond/medium". The sidebar has no model column; the
+launched with it: the task's, else `godel-default-effort` (except in Pi, which
+doesn't pass it on). The column is 25 wide, enough for "Pi · GPT-6.3 Astra/medium". The sidebar has no model column; the
 `model:` line in a task's `TAB` details shows the same label.
 
 Keys (the same in the sidebar):

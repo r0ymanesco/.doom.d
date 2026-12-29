@@ -151,17 +151,18 @@ godel · 5 tasks in 2 repos      n new · RET open · … · gr refresh
 
 ▾ doom  ~/.config/doom                                                         ●1 ◐1 ✓1
     Needs attention (1)
-      ● Fix ivy multi-select           Opus/high          permission: Bash(npm test)              3m
+      ● Fix ivy multi-select           CC · Opus/high            permission: Bash(npm test)              3m
     Working (1)
-      ◐ Add tab badges                 Not Diamond/medium Edit(config.el)   ⟳ reviewing 18s · Grep 1m
+      ◐ Add tab badges                 CC · Not Diamond/medium   Edit(config.el)   ⟳ reviewing 18s · Grep 1m
     Needs review (1)
-      ✓ Hello file               #12   Haiku/low          PR opened: https://github.com/…         5m
+      ✓ Hello file               #12   CC · Haiku/low            PR opened: https://github.com/…         5m
 ```
 
 A row shows: the state icon, the title, the PR number (if the task has one),
-the model and effort (for Not Diamond too, e.g. `Not Diamond/medium`), the
-last thing that happened (the tool the agent is using, the reason it needs
-you, its last message…), a badge, and how long ago the task last changed.
+the harness (`CC` for Claude Code, `Pi`), model and effort (for Not Diamond
+too, e.g. `CC · Not Diamond/medium`), the last thing that happened (the tool
+the agent is using, the reason it needs you, its last message…), a badge, and
+how long ago the task last changed.
 In the sidebar, the model and effort are on the `model:` line of a task's
 `TAB` details.
 

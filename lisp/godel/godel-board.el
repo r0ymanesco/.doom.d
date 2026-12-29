@@ -126,17 +126,20 @@ board) removes plain `face' properties when it fontifies."
             ((< s 86400) (format "%dh" (/ s 3600)))
             (t (format "%dd" (/ s 86400)))))))
 
+(defconst godel-board--model-width 25
+  "Width of the board's model column: fits \"Pi · GPT-6.3 Astra/medium\".")
+
 (defun godel-board--model-label (task)
-  "TASK's model and effort, e.g. \"Sonnet/high\" or \"Not Diamond/medium\".
-The effort is the one the session is launched with: the task's, else
-`godel-default-effort'.  Not Diamond gets it too (see PLAN.md), but not in Pi.
-A Pi task's label starts with \"Pi\"."
-  (let ((m (godel-models-find (plist-get task :model))))
-    (cond
-     ((null m) (or (plist-get task :model) "?"))
-     ((and (godel-task-pi-p task) (godel-models-router-p m)) (godel-models-label m))
-     (t (format "%s/%s" (godel-models-label m)
-                (or (plist-get task :effort) godel-default-effort))))))
+  "TASK's harness, model and effort, e.g. \"CC · Sonnet/high\".
+\"CC\" is Claude Code, \"Pi\" is Pi.  The effort is the one the session is
+launched with: the task's, else `godel-default-effort'.  Not Diamond gets it
+too (see PLAN.md), but not in Pi."
+  (let ((m (godel-models-find (plist-get task :model)))
+        (pi (godel-task-pi-p task)))
+    (concat (if pi "Pi · " "CC · ")
+            (if m (plist-get m :name) (or (plist-get task :model) "?"))
+            (when (and m (not (and pi (godel-models-router-p m))))
+              (concat "/" (or (plist-get task :effort) godel-default-effort))))))
 
 (defun godel-board--repo-name (task)
   (file-name-nondirectory (directory-file-name (plist-get task :repo))))
@@ -323,15 +326,15 @@ with no findings, or a failed one: until the review list has been opened."
         (face (godel-board--state-face (plist-get task :state))))
     (magit-insert-section (godel-task id (not (member id godel-board--expanded)))
       (magit-insert-heading
-        ;; The model column fits "Not Diamond/medium".
-        (format "      %s %-32s %-6s %-18s %-50s %s%s"
+        (format (format "      %%s %%-32s %%-6s %%-%ds %%-50s %%s%%s" godel-board--model-width)
                 (godel-board--icon task)
                 (godel-board--paint (truncate-string-to-width (plist-get task :title) 32 nil nil "…")
                             'magit-section-secondary-heading)
                 (if-let* ((n (and (fboundp 'godel-ship-pr-number) (godel-ship-pr-number task))))
                     (godel-board--paint (concat "#" n) (godel-board--pr-face task))
                   "")
-                (truncate-string-to-width (godel-board--model-label task) 18 nil nil "…")
+                (truncate-string-to-width (godel-board--model-label task) godel-board--model-width
+                                          nil nil "…")
                 (godel-board--paint (truncate-string-to-width (or (plist-get task :last-event) "") 50 nil nil "…")
                             face)
                 (if-let* ((badge (godel-board--review-badge task)))

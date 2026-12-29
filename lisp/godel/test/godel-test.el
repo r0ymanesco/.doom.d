@@ -665,27 +665,27 @@ the real session as a mismatch."
            (son (godel-task-create :title "Pinned sonnet" :repo repo :base "main"
                                    :model "sonnet" :effort "low")))
       ;; No effort on the task: the default, which its launch would use.
-      (should (equal (godel-board--model-label nd) "Not Diamond/medium"))
-      (should (equal (godel-board--model-label nd-x) "Not Diamond/xhigh"))
-      (should (equal (godel-board--model-label son) "Sonnet/low"))
-      (should (equal (godel-board--model-label '(:model "gone")) "gone"))
+      (should (equal (godel-board--model-label nd) "CC · Not Diamond/medium"))
+      (should (equal (godel-board--model-label nd-x) "CC · Not Diamond/xhigh"))
+      (should (equal (godel-board--model-label son) "CC · Sonnet/low"))
+      (should (equal (godel-board--model-label '(:model "gone")) "CC · gone"))
       ;; Full board: in the task's row, not cut short.
       (with-current-buffer (godel-board-buffer)
         (unwind-protect
             (progn
-              (should (string-match-p "Not Diamond/medium " (godel-test-line-with "Routed default")))
-              (should (string-match-p "Not Diamond/xhigh " (godel-test-line-with "Routed xhigh")))
-              (should (string-match-p "Sonnet/low " (godel-test-line-with "Pinned sonnet")))
+              (should (string-match-p "CC · Not Diamond/medium " (godel-test-line-with "Routed default")))
+              (should (string-match-p "CC · Not Diamond/xhigh " (godel-test-line-with "Routed xhigh")))
+              (should (string-match-p "CC · Sonnet/low " (godel-test-line-with "Pinned sonnet")))
               ;; And in the details.
-              (should (godel-test-text-order-p "Routed xhigh" "model" "Not Diamond/xhigh")))
+              (should (godel-test-text-order-p "Routed xhigh" "model" "CC · Not Diamond/xhigh")))
           (kill-buffer)))
       ;; Sidebar: in the task's details.
       (cl-letf (((symbol-function '+workspace-current-name) (lambda () nil)))
         (with-current-buffer (godel-board-buffer t)
           (unwind-protect
               (progn
-                (should (godel-test-text-order-p "Routed default" "model" "Not Diamond/medium"))
-                (should (godel-test-text-order-p "Routed xhigh" "model" "Not Diamond/xhigh")))
+                (should (godel-test-text-order-p "Routed default" "model" "CC · Not Diamond/medium"))
+                (should (godel-test-text-order-p "Routed xhigh" "model" "CC · Not Diamond/xhigh")))
             (kill-buffer)))))))
 
 (ert-deftest godel-test-sidebar-compact-view ()

@@ -349,7 +349,10 @@ Dated, special and retired ones are hidden."
     (cl-flet ((label (&rest props) (godel-board--model-label props)))
       (should (equal (label :harness 'pi :model "openai/gpt-5.4" :effort "high") "Pi · GPT-5.4/high"))
       (should (equal (label :harness 'pi :model "anthropic/notdiamond" :effort "high") "Pi · Not Diamond"))
-      (should (equal (label :model "notdiamond[1m]" :effort "high") "Not Diamond/high")))))
+      ;; Nothing the board commonly shows is cut off.
+      (dolist (text '("CC · Not Diamond/medium" "Pi · GPT-6.3 Astra/medium"))
+        (should (<= (string-width text) godel-board--model-width)))
+      (should (equal (label :model "notdiamond[1m]" :effort "high") "CC · Not Diamond/high")))))
 
 (ert-deftest godel-pi-test-new-task-menu ()
   "h switches the menu to Pi and back: its models and its default.
