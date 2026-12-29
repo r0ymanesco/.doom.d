@@ -31,6 +31,7 @@
 (require 'godel-review)
 (require 'godel-reviewer)
 (require 'godel-ship)
+(require 'godel-logs)
 
 (defvar claude-code-ide-buffer-name-function)
 (defvar persp-activated-functions)

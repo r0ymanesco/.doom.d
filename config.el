@@ -805,7 +805,7 @@ fixed widths instead (`my/claude-code-side-widths')."
 ;; godel: agent development environment (lisp/godel, see lisp/godel/PLAN.md)
 (add-to-list 'load-path (expand-file-name "lisp/godel" doom-user-dir))
 (use-package! godel
-  :commands (godel-board godel-new-task godel-sidebar-toggle godel-board-magit
+  :commands (godel-board godel-new-task godel-sidebar-toggle godel-board-magit godel-logs-toggle
              godel-review-comment godel-review-delete-comment-at-point
              godel-review-menu godel-import-worktree godel-refresh-model-options)
   :config (godel-mode 1))
@@ -815,6 +815,7 @@ fixed widths instead (`my/claude-code-side-widths')."
       :desc "New task" "n" #'godel-new-task
       :desc "Sidebar" "o" #'godel-sidebar-toggle
       :desc "Magit for this task" "g" #'godel-board-magit
+      :desc "Not Diamond logs for this session" "l" #'godel-logs-toggle
       :desc "Comment on line/region" "c" #'godel-review-comment
       :desc "Delete comment at point" "x" #'godel-review-delete-comment-at-point
       :desc "Review menu" "v" #'godel-review-menu
