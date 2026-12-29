@@ -97,11 +97,10 @@ Only in memory: a draft doesn't survive a restart, so neither does this.")
   "Ask TASK's author for a draft; call CALLBACK with (COMMIT PR-TITLE PR-BODY).
 CALLBACK gets nil and an error message if drafting fails.  While it runs,
 `godel-ship-drafting' says since when."
+  (godel-agent-author-launch task)      ; a malformed task fails here
   (let* ((default-directory (plist-get task :worktree))
          (stat (or (godel-task--git default-directory "status" "--short") ""))
          (has-pr (godel-ship-open-pr task))
-         (entry (or (godel-models-find (plist-get task :model)) (godel-models-find "notdiamond[1m]")))
-         (launch (godel-models-launch-env entry (or (plist-get task :effort) godel-default-effort)))
          (resume (and (godel-task-has-conversation-p task) (plist-get task :session-id)))
          (prompt (concat (godel-ship--draft-prompt task stat has-pr)
                          (unless resume
@@ -120,26 +119,20 @@ CALLBACK gets nil and an error message if drafting fails.  While it runs,
                        (when (gethash id godel-ship--drafting)
                          (remhash id godel-ship--drafting)
                          (apply callback args)))))
-    (godel-models-ensure-proxy
+    (godel-agent-prepare
+     (plist-get task :model)
      (lambda (ok &optional err)
        (if (not ok)
            (funcall callback nil (or err "proxy check failed"))
-         (let ((default-directory (plist-get task :worktree))
-               (entry (gethash (plist-get task :id) godel-ship--drafting)))
+         (let ((entry (gethash (plist-get task :id) godel-ship--drafting)))
            (when entry
              (setcdr entry
-                     (godel-models--run
-                      godel-claude-program
-                      (append '("-p" "--output-format" "json" "--no-session-persistence"
-                                "--disallowedTools" "Edit,Write,MultiEdit,NotebookEdit,Bash")
-                              (when resume (list "--resume" resume "--fork-session"))
-                              (plist-get launch :args))
+                     (godel-agent-ask-author
+                      task prompt '("--disallowedTools" "Edit,Write,MultiEdit,NotebookEdit,Bash")
                       (lambda (_exit output)
                         (condition-case e
                             (funcall callback (godel-ship-parse-draft output))
-                          (error (funcall callback nil (error-message-string e)))))
-                      prompt
-                      (cons "GODEL_SERVER" (plist-get launch :env)))))))))))
+                          (error (funcall callback nil (error-message-string e))))))))))))))
 
 (defun godel-ship-cancel-draft (id)
   "Stop task ID's ship draft, if one is running; its callback isn't called."
@@ -309,13 +302,13 @@ AFTER-STOP, when its turn just ended) one that's working."
                (not (memq (plist-get task :state)
                           (append '(setting-up model-mismatch needs-attention)
                                   (unless after-stop '(working))))))
-      (godel-tui-wait (godel-agent-buffer task) #'godel-tui-input-ready-p 30
-                      (lambda (text)
-                        (let* ((task (godel-task-get id))
-                               (note (and task (plist-get task :ship-note))))
-                          (when (and text note)
-                            (godel-task-update id :ship-note nil)
-                            (godel-agent-send task note))))))))
+      (godel-agent-when-ready task 30
+                              (lambda (ready)
+                                (let* ((task (godel-task-get id))
+                                       (note (and task (plist-get task :ship-note))))
+                                  (when (and ready note)
+                                    (godel-task-update id :ship-note nil)
+                                    (godel-agent-send task note))))))))
 
 (defun godel-ship--on-session-start (task ok)
   "Deliver an undelivered ship note to a session that just started."

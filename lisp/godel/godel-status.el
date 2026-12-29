@@ -1,7 +1,7 @@
 ;;; godel-status.el --- Hook events -> task states -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Claude Code hooks run bin/godel-hook, which calls
+;; Claude Code's hooks, and godel's extension for Pi, run bin/godel-hook, which calls
 ;; (godel-status-event EVENT BASE64-JSON) through emacsclient.  This file
 ;; turns those events into task states (PLAN.md, "Status from hooks").
 ;; The task is found by its session ID (godel chooses it at launch), falling
@@ -39,7 +39,11 @@ stop a session that started on the wrong model.")
 (defun godel-status-tool-summary (tool input)
   "Short description of TOOL called with INPUT (an alist)."
   (let ((detail (or (alist-get 'command input)
-                    (when-let* ((f (alist-get 'file_path input))) (file-name-nondirectory f))
+                    ;; Claude's name for it, and Pi's.
+                    (when-let* ((f (or (alist-get 'file_path input)
+                                       (and (null (alist-get 'pattern input))
+                                            (alist-get 'path input)))))
+                      (file-name-nondirectory (directory-file-name f)))
                     (alist-get 'pattern input)
                     (alist-get 'url input)
                     (alist-get 'description input))))
@@ -100,6 +104,8 @@ must not disturb the session."
          (setq task (godel-task-update
                      id :session-id (or (alist-get 'session_id data) (plist-get task :session-id))
                      :transcript (alist-get 'transcript_path data)
+                     ;; Where the model's requests go; only Pi says.
+                     :base-url (alist-get 'base_url data)
                      :model-actual (or model "unreported")
                      :model-check-pending (and expect (null model))
                      :state (cond ((not ok) 'model-mismatch)
@@ -132,6 +138,9 @@ must not disturb the session."
           :last-event (if (and (equal type "permission_prompt") (plist-get task :last-tool))
                           (concat "permission: " (plist-get task :last-tool))
                         (or (alist-get 'message data) "needs your input"))))))
+      ;; Pi only: another extension's question has been answered.
+      ("PromptAnswered"
+       (godel-task-update id :state 'working :last-event "working"))
       ("Stop"
        (godel-task-update id :last-message (godel-status--truncate
                                             (alist-get 'last_assistant_message data) 200))

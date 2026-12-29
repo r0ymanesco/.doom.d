@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 ;; godel turns Emacs into an agent development environment: each task gets
-;; a git worktree, a branch and a Claude session; hooks report each
+;; a git worktree, a branch and a Claude or Pi session; hooks report each
 ;; session's state to a board.  See PLAN.md.
 ;;
 ;; `godel-mode' is the on/off switch.  It starts the Emacs server (hooks
@@ -20,6 +20,7 @@
 (require 'cl-lib)
 (require 'godel-task)
 (require 'godel-models)
+(require 'godel-pi)
 (require 'godel-status)
 (require 'godel-agent)
 (require 'godel-worktree)
@@ -112,7 +113,7 @@ for them can't arrive.  Reviewable states are kept."
 
 ;;;###autoload
 (define-minor-mode godel-mode
-  "Agent development environment: tasks, worktrees and Claude sessions."
+  "Agent development environment: tasks, worktrees and agent sessions."
   :global t
   :lighter nil
   :group 'godel
@@ -136,7 +137,8 @@ for them can't arrive.  Reviewable states are kept."
           (add-to-list 'persp-activated-functions #'godel-board-on-workspace-activated 'append))
         (add-to-list 'global-mode-string 'godel-mode-line t)
         (godel-ship-start-checking)
-        (godel-models-refresh-if-stale))
+        (godel-models-refresh-if-stale)
+        (godel-pi-refresh-if-stale))
     (remove-hook 'godel-event-functions #'godel--notify)
     (godel-ship-stop-checking)
     (when (boundp 'persp-activated-functions)

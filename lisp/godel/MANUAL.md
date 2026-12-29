@@ -1,19 +1,19 @@
 # godel manual
 
 godel turns Doom Emacs into an agent development environment. You give a
-coding agent (Claude Code, through `notdiamond-claude`) a **task**; godel
+coding agent (Claude Code, through `notdiamond-claude`, or Pi) a **task**; godel
 gives it its own git worktree and branch, starts the session, tracks what
 it's doing on a board, and helps you review its changes, send feedback and
 ship a pull request.
 
 This manual covers what is built. The design and its reasoning are in
-`PLAN.md`; running agents on a remote host (and from a phone) is planned in
-`REMOTE-PLAN.md`.
+`PLAN.md`, and for Pi in `PI-PLAN.md`; running agents on a remote host (and
+from a phone) is planned in `REMOTE-PLAN.md`.
 
 Contents: [Setup](#setup) · [Concepts](#concepts) · [A typical
 task](#a-typical-task) · [The board](#the-board) · [The
 sidebar](#the-sidebar) · [Starting a task](#starting-a-task) · [Working
-with a task](#working-with-a-task) · [Reviewing](#reviewing) ·
+with a task](#working-with-a-task) · [Pi](#pi) · [Reviewing](#reviewing) ·
 [Shipping](#shipping) · [Compose buffers](#compose-buffers) ·
 [Configuration](#configuration) · [Troubleshooting](#troubleshooting) ·
 [Limitations](#limitations) · [Key reference](#key-reference)
@@ -32,6 +32,7 @@ with a task](#working-with-a-task) · [Reviewing](#reviewing) ·
   `claudeBinaryPath` in `~/.notdiamond/config.json`, so sessions don't go
   through another wrapper.
 - **git**, and **`gh`** logged in (for shipping PRs).
+- **Pi**, only if you want to use it: see [Pi](#pi).
 
 ### Loading it
 
@@ -69,15 +70,20 @@ list of strings, `#` comments. No file, no scripts. Output goes to a
 ## Concepts
 
 **A task** is one piece of work for one agent: a title, a prompt, a git
-worktree on its own branch (`godel/<slug>`), and a Claude session in that
+worktree on its own branch (`godel/<slug>`), and an agent session in that
 worktree. One task, one worktree, one branch, one author session, so agents
 can work in parallel without touching each other's files.
 
-**A chat** is a task without a repository: a Claude session in a new, empty
+**A chat** is a task without a repository: an agent session in a new, empty
 folder of its own, for work that doesn't belong to a project. It appears on
 the board like any task, under `chats`. It has no branch, so there is nothing
 to diff, review or ship, and it is never "needs review": when the agent
 finishes a turn, the chat is idle.
+
+**The harness** is the program that runs the agent: Claude Code (the default)
+or [Pi](#pi). You choose it for each task and each reviewer. This manual says
+"Claude" for the agent's window; a Pi task's works the same way unless the Pi
+section says otherwise.
 
 **Where things live:**
 - Worktrees: `~/.godel/worktrees/<repo>/<slug>/`.
@@ -89,7 +95,7 @@ finishes a turn, the chat is idle.
 - Each task opens in its own Doom workspace, named after its slug. Closing
   the workspace doesn't stop the agent.
 
-**States.** Claude Code reports what it's doing through hooks, and the board
+**States.** The agent reports what it's doing through hooks, and the board
 shows it:
 
 | Icon | State | Colour | Meaning |
@@ -230,9 +236,10 @@ everywhere until you press `SPC G o` again.
 | Key | Option |
 |---|---|
 | `-b` | Base branch (completion over the repo's branches). Not shown for a chat |
-| `-m` | Model, with descriptions (the same list as Claude's `/model`) |
+| `h` | Switch between Claude and Pi. The model goes back to that harness's default |
+| `-m` | Model, with descriptions (for Claude, the same list as its `/model`) |
 | `-e` | Effort (the levels the model supports; default medium). Not Diamond gets it too, though for now the router picks effort itself |
-| `-p` | Permission mode (default: Claude's own) |
+| `-p` | Permission mode (default: Claude's own). For Pi, only "read-only" on or off |
 | `c` | Compose the prompt in a buffer |
 | `RET` | Quick prompt in the minibuffer |
 
@@ -250,7 +257,7 @@ creates the folder, and since that is new and empty it tells Claude to trust
 it without asking you.
 
 **The model list** comes from Claude itself and refreshes when Claude Code
-or notdiamond update. `SPC G M` refreshes it by hand. A model other than
+or notdiamond update. `SPC G M` refreshes it (and Pi's) by hand. A model other than
 Not Diamond is chosen with `--model`; each session is checked against the
 choice when it starts, so a wrapper that stopped honouring it shows up as
 "model mismatch" (see Troubleshooting).
@@ -288,7 +295,9 @@ for a one-line message without opening the task.
 prompt. Open the task and answer it in the Claude window.
 
 **Changing the model or effort.** `R` on the board asks for a model and
-effort, then restarts the session with them, keeping the conversation.
+effort, then restarts the session with them, keeping the conversation. A
+conversation can't move between Claude and Pi, so once there is one, only the
+models of the task's harness are offered.
 
 **After an Emacs restart,** sessions are gone (they run inside Emacs).
 Tasks that were working or waiting become **stopped**; ready-for-review and
@@ -304,6 +313,57 @@ A chat has no branch to keep: `x` deletes its folder with everything in it. If
 the folder isn't empty, godel says that its files will be lost before you
 confirm.
 
+## Pi
+
+[Pi](https://github.com/earendil-works/pi) is another coding agent. In godel
+it can do what Claude does: run tasks and chats, review, and walk you through
+changes. It also has OpenAI and Gemini models.
+
+### Setting it up
+
+1. Install Pi (godel was tested with 1.12.0):
+   `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`
+2. Export the keys you have in your shell profile: `ANTHROPIC_API_KEY`,
+   `OPENAI_API_KEY`, `GEMINI_API_KEY`. godel reads them from a login shell, keeps
+   them in memory and gives them **to Pi only**, never to the Claude sessions it
+   starts. (Claude Code started any other way still sees an exported key.) To
+   keep a key out of your profile, store it in Pi instead:
+   `pi auth login anthropic --api-key`. A stored key takes priority.
+3. For Claude models and Not Diamond, install Not Diamond's Pi integration
+   (`notdiamond-code-integrations`): copy `notdiamond-marker.ts` to
+   `~/.pi/agent/extensions/` and `models.subscription.json` to
+   `~/.pi/agent/models.json`. That file is also the right one with an API key.
+4. `SPC G M` reads the keys and Pi's models. Repeat it after changing a key.
+
+If something is missing, the task's row says what when you start it.
+
+### What's different
+
+| | Claude | Pi |
+|---|---|---|
+| Permission | asks, depending on the mode | **runs every tool without asking**, unless you made the task read-only (`-p`) |
+| Cost | your Claude login | billed per token to your API keys |
+| Claude models and Not Diamond | through the Not Diamond proxy | the same |
+| OpenAI and Gemini models | none | directly to the provider: no routing, and no `SPC G l` log |
+| Effort with Not Diamond | passed on | not used; the router picks it |
+| Messages from godel (`m`, feedback) | typed into its input box | handed over directly: a draft you're typing stays, and if Pi is busy they wait for the turn to end |
+| Interrupting | `SPC c e` | the same |
+| Trust | asked about every new repo | only asked if the repo has its own Pi settings, extensions or skills |
+
+A worktree keeps a Pi task's files apart, but not what its commands can reach:
+Pi runs them with your rights.
+
+- **`SPC c t`, `SPC c p`, `SPC c e` and `SPC c w`** act on the Pi session in a Pi
+  task. The other `SPC c` keys are Claude Code's own, including sending a
+  selection (`SPC c a`).
+- **Reviewing with Pi:** `v R` and `v W` list both harnesses' models; Pi's start
+  with "Pi ·". Who wrote the change doesn't matter. To make Pi the default
+  reviewer, set `godel-reviewer-model` to e.g. `"anthropic/notdiamond"`.
+- **The model list** leaves out dated duplicates, special-purpose and retired
+  models (`godel-pi-hidden-models`) and other providers (`godel-pi-providers`).
+- **In the Not Diamond log,** the effort of a fixed Claude model often reads
+  "low". Pi sends the real level separately, and it is applied.
+
 ## Reviewing
 
 Everything is in the **review menu**: `v` on the board, or `SPC G v` in a
@@ -317,8 +377,8 @@ repository, so they aren't available for chats.
 | `h` | Past feedback rounds |
 | `s` | Send the pending comments to the agent |
 | `a` | Ask the agent a question (about the selected code, if you had a selection) |
-| `r` / `R` | Independent review on Not Diamond / on a model you pick |
-| `w` / `W` | Walkthrough on Not Diamond / on a model you pick |
+| `r` / `R` | Independent review on the default reviewer (Not Diamond) / on a model you pick, Claude's or Pi's |
+| `w` / `W` | Walkthrough, likewise |
 | `P` / `D` | Ship with a PR / a draft PR |
 | `o` | Open the PR in the browser |
 
@@ -419,7 +479,7 @@ leaves a gap.
 
 ### Walkthrough
 
-`v w` (or `v W` to pick the model) opens a second Claude session in the
+`v w` (or `v W` to pick the model) opens a second session in the
 task's worktree (named `:review`) that walks you through the change, one
 hunk at a time:
 
@@ -540,7 +600,13 @@ repo (not from the board).
 | `godel-default-model` | `"notdiamond[1m]"` | Model for new tasks (a `value` from the model list) |
 | `godel-default-effort` | `"medium"` | Effort for new tasks and reviewers, on any model (Not Diamond included) |
 | `godel-default-permission-mode` | `nil` | Permission mode for new tasks; `nil` is Claude's own default |
-| `godel-reviewer-model` | `"notdiamond[1m]"` | Model for `v r` and `v w` |
+| `godel-default-harness` | `claude` | Harness the new-task menu starts with: `claude` or `pi` |
+| `godel-pi-default-model` | `"anthropic/notdiamond"` | Model for new Pi tasks |
+| `godel-pi-providers` | anthropic, openai, google | Pi providers whose models are offered |
+| `godel-pi-hidden-models` | dated, special and retired ones | Regexps for Pi models that aren't offered |
+| `godel-pi-key-variables` | the three API keys | Variables Pi gets from your login shell |
+| `godel-pi-program` | `"pi"` | Program that starts Pi |
+| `godel-reviewer-model` | `"notdiamond[1m]"` | Model for `v r` and `v w`, Claude's or Pi's |
 | `godel-reviewer-max-diff` | `200000` | Largest diff (characters) put in a reviewer's prompt |
 | `godel-reviewer-ask-author` | `t` | Whether a reviewer first asks the author for a briefing (one extra turn of the author's model; `nil` to skip) |
 | `godel-reviewer-briefing-timeout` | `300` | Seconds to wait for the author's briefing before reviewing without it |
@@ -578,6 +644,15 @@ handles `--model`, or Emacs's environment may set one of its pin variables
 `NOTDIAMOND_ROUTING`; godel removes them from its launches and warns at
 startup if Emacs has them). Not Diamond tasks are unaffected.
 
+**A Pi task shows "model mismatch: Pi sends this model's requests to …, not to
+the Not Diamond proxy".** `~/.pi/agent/models.json` doesn't point Pi's
+`anthropic` provider at the proxy, or has another port. See [Setting it
+up](#setting-it-up), step 3.
+
+**"Pi has no key for …" although it's exported.** godel reads your *login*
+shell (`$SHELL -l`). Check with `env -i HOME=$HOME $SHELL -l -c env | cut -d= -f1`,
+then `SPC G M`.
+
 **A task is "stopped" after restarting Emacs.** Expected: sessions run inside
 Emacs. Open the task (`RET`) to resume it.
 
@@ -606,7 +681,7 @@ again.
 
 **Something needs a closer look.** Each task's setup output is in
 `*godel-setup: <task>*`, its ship commands in `*godel-ship: <task>*`, and
-the Claude session in `*claude-code[<repo>/<slug>]*`.
+the session in `*claude-code[<repo>/<slug>]*` or `*pi[<repo>/<slug>]*`.
 
 ## Limitations
 
@@ -615,7 +690,8 @@ the Claude session in `*claude-code[<repo>/<slug>]*`.
   from a phone) is planned in `REMOTE-PLAN.md`.
 - **Worktrees don't isolate everything:** tasks in the same repo share
   ports, databases and credentials.
-- **Claude only,** through `notdiamond-claude`.
+- **Claude Code and Pi only,** Claude through `notdiamond-claude`.
+- **Pi can't use Emacs's own tools** (xref, imenu) in a task.
 - **One tracked PR per task;** PRs opened outside godel aren't shown.
 - **No board filter** yet.
 
@@ -630,7 +706,7 @@ the Claude session in `*claude-code[<repo>/<slug>]*`.
 | `SPC G o` | Toggle the sidebar |
 | `SPC G g` | Magit, to the right of Claude (in a task's workspace) |
 | `SPC G i` | Import an existing worktree as a task |
-| `SPC G M` | Refresh the model list |
+| `SPC G M` | Refresh the model lists, and Pi's API keys |
 | `SPC G c` | Comment on the line or selection (in a task's diff or files) |
 | `SPC G x` | Delete the comment on the line (in a task's diff or files) |
 | `SPC G v` | Review menu (in a task's diff or files) |

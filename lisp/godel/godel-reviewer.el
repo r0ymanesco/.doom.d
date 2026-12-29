@@ -19,6 +19,9 @@
 ;; saved on the task as :review-briefing and shown, collapsed, in the review
 ;; list; a walkthrough's isn't kept (it's in its first message).
 ;;
+;; The reviewer can run in Claude Code or in Pi (godel-pi.el), whichever runs
+;; the model you choose, and whatever the task's own harness is.
+;;
 ;; Structured review (`godel-reviewer-run', v r): a headless Claude run
 ;; (`-p', no session saved) gets the task's prompt, the briefing and the full
 ;; diff, and returns findings, each tied to file and lines.  Its output is streamed
@@ -64,7 +67,9 @@
 (defvar claude-code-ide-focus-on-open)
 
 (defcustom godel-reviewer-model "notdiamond[1m]"
-  "Model value for reviewers (see `godel-models')."
+  "Model value for reviewers.
+One of Claude's (see `godel-models'), or a Pi one such as
+\"anthropic/notdiamond\" to review with Pi."
   :group 'godel
   :type 'string)
 
@@ -350,24 +355,15 @@ Needs the proxy to be running already."
      ((gethash id godel-reviewer--briefing-runs)
       (push callback (cdr (gethash id godel-reviewer--briefing-runs))))
      (t
-      (let* ((entry (or (godel-models-find (plist-get task :model))
-                        (godel-models-find "notdiamond[1m]")))
-             ;; The author's own model and effort, so the fork is its own self.
-             (launch (godel-models-launch-env entry (or (plist-get task :effort)
-                                                        godel-default-effort)))
-             (default-directory (plist-get task :worktree))
-             timed-out timer)
+      (godel-agent-author-launch task)  ; a malformed task fails here
+      (let (timed-out timer)
         ;; Marked as running before it starts, and the process only recorded
         ;; if the answer hasn't already come in, so a quick answer can't
         ;; leave the mark behind.
         (puthash id (list nil callback) godel-reviewer--briefing-runs)
         (condition-case err
-            (let ((proc (godel-models--run
-                         godel-claude-program
-                         (append '("-p" "--output-format" "json" "--no-session-persistence")
-                                 godel-reviewer--read-only-flags
-                                 (list "--resume" (plist-get task :session-id) "--fork-session")
-                                 (plist-get launch :args))
+            (let ((proc (godel-agent-ask-author
+                         task godel-reviewer--briefing-request godel-reviewer--read-only-flags
                          (lambda (_exit output)
                            (when timer (cancel-timer timer))
                            (let (briefing reason)
@@ -377,9 +373,7 @@ Needs the proxy to be running already."
                                (condition-case err
                                    (setq briefing (godel-reviewer-parse-briefing output))
                                  (error (setq reason (error-message-string err)))))
-                             (godel-reviewer--briefing-done id briefing reason)))
-                         godel-reviewer--briefing-request
-                         (godel-reviewer--env launch))))
+                             (godel-reviewer--briefing-done id briefing reason))))))
               (when-let* ((run (gethash id godel-reviewer--briefing-runs)))
                 (setcar run proc)
                 ;; A hung author mustn't hold the review up for good.  The
@@ -407,10 +401,17 @@ the task, even if Emacs itself was started with that variable."
   (or (godel-models-find model) (godel-models-find "notdiamond[1m]")
       (car (godel-models))))
 
+(defvar godel-new--harness)
+
 (defun godel-reviewer--read-model ()
   (require 'godel-new)
-  (let ((godel-default-model godel-reviewer-model))
+  (let ((godel-new--harness 'any)
+        (godel-default-model godel-reviewer-model))
     (godel-new--read-model "Reviewer model: " nil nil)))
+
+(defun godel-reviewer-default-name ()
+  "The default reviewer, as the review menu shows it."
+  (godel-models-label (godel-reviewer--model-entry godel-reviewer-model)))
 
 (defun godel-reviewer--stream (program args input env on-message on-exit)
   "Run PROGRAM with ARGS; INPUT on stdin, ENV as its environment.
@@ -442,8 +443,10 @@ exit status and all the output once the process ends."
     proc))
 
 (defun godel-reviewer--activity (msg)
-  "A short description of the tool call in stream message MSG, or nil."
-  (when (equal (alist-get 'type msg) "assistant")
+  "A short description of the tool call in stream message MSG, or nil.
+MSG is from Claude's stream or Pi's."
+  (if (not (equal (alist-get 'type msg) "assistant"))
+      (godel-pi-activity msg)
     (cl-loop for part in (alist-get 'content (alist-get 'message msg))
              when (equal (alist-get 'type part) "tool_use")
              return (godel-status-tool-summary
@@ -453,6 +456,15 @@ exit status and all the output once the process ends."
                        (if-let* ((f (alist-get 'file_path input)))
                            (cons (cons 'file_path (file-name-nondirectory f)) input)
                          input))))))
+
+(defun godel-reviewer--prepare (task entry callback)
+  "Get ready to review TASK on model ENTRY, and to ask its author.
+CALLBACK gets t, or nil and why the review can't run.  An author that can't
+be asked doesn't stop the review; the briefing says why."
+  (let ((next (lambda () (godel-agent-prepare (plist-get entry :value) callback))))
+    (if (godel-reviewer--author-session-p task)
+        (godel-agent-prepare-author task next)
+      (funcall next))))
 
 (defun godel-reviewer-run (task &optional model)
   "Start a structured review of TASK on MODEL (default `godel-reviewer-model').
@@ -470,10 +482,11 @@ The author is asked for a briefing first (see `godel-reviewer-briefing')."
                        :review-activity (if (godel-reviewer--author-session-p task)
                                             "asking the author" "starting")
                        :review-seen nil :review-briefing nil
-                       :review-note (format "reviewing on %s" (plist-get entry :name)))
+                       :review-note (format "reviewing on %s" (godel-models-label entry)))
     (godel-reviewer--start-ticking)
-    (message "godel: reviewing %s on %s; the board shows its progress" id (plist-get entry :name))
-    (godel-models-ensure-proxy
+    (message "godel: reviewing %s on %s; the board shows its progress" id (godel-models-label entry))
+    (godel-reviewer--prepare
+     task entry
      (lambda (ok &optional err)
        ;; Whatever goes wrong, here or in the briefing's callback below, must
        ;; end the review, not leave it marked as running (which would refuse
@@ -500,15 +513,18 @@ LAUNCH is the reviewer's `godel-models-launch-env'; DIFF is the task's diff;
 HOW (or nil) is added to the finished review's note, saying whether the
 author's briefing was used."
   (let ((id (plist-get task :id))
+        (pi (eq (plist-get launch :harness) 'pi))
         (default-directory (plist-get task :worktree)))
     (godel-task-update id :review-activity "starting" :review-briefing briefing)
     (godel-reviewer--stream
-     godel-claude-program
-     (append '("-p" "--output-format" "stream-json" "--verbose" "--no-session-persistence")
-             godel-reviewer--read-only-flags
-             (plist-get launch :args))
+     (if pi godel-pi-program godel-claude-program)
+     (if pi
+         (cons "--no-session" (godel-pi-headless-args launch))
+       (append '("-p" "--output-format" "stream-json" "--verbose" "--no-session-persistence")
+               godel-reviewer--read-only-flags
+               (plist-get launch :args)))
      (godel-reviewer-prompt task briefing diff)
-     (godel-reviewer--env launch)
+     (if pi (godel-pi--env) (godel-reviewer--env launch))
      (lambda (msg)
        (when-let* ((activity (godel-reviewer--activity msg))
                    (task (godel-task-get id)))
@@ -516,7 +532,8 @@ author's briefing was used."
            (godel-task-update id :review-activity activity))))
      (lambda (_exit output)
        (condition-case err
-           (godel-reviewer--done id (godel-reviewer-parse output) nil how)
+           (godel-reviewer--done id (godel-reviewer-parse (if pi (godel-pi-result output) output))
+                                 nil how)
          (error (godel-reviewer--done id nil (error-message-string err))))))))
 
 ;; While a review runs, redraw the board every second for its elapsed time.
@@ -593,6 +610,11 @@ HOW, if given, goes after the count in the review's note."
                   (&optional session-id))
 (defvar claude-code-ide-enable-mcp-server)
 
+(defun godel-reviewer--walkthrough-names (task)
+  "The names TASK's walkthrough buffer can have, in Claude and in Pi."
+  (list (godel-agent-buffer-name (plist-get task :worktree) godel-reviewer-walkthrough-instance)
+        (godel-pi-buffer-name task godel-reviewer-walkthrough-instance)))
+
 (defun godel-reviewer--calling-task ()
   "The task whose walkthrough session is calling a godel tool.
 Signals an error for any other caller (the author's session, or a
@@ -602,9 +624,7 @@ Claude session that isn't godel's)."
          (task (and ctx (plist-get ctx :project-dir)
                     (godel-task-by-directory (plist-get ctx :project-dir)))))
     (unless (and task (buffer-live-p buffer)
-                 (equal (buffer-name buffer)
-                        (godel-agent-buffer-name (plist-get task :worktree)
-                                                 godel-reviewer-walkthrough-instance)))
+                 (member (buffer-name buffer) (godel-reviewer--walkthrough-names task)))
       (error "These tools are only available in a godel walkthrough session"))
     task))
 
@@ -764,16 +784,24 @@ the minibuffer (a prompt, `M-x'), where a new window would be a surprise."
 
 (defun godel-reviewer--walkthrough-buffer (task)
   "TASK's walkthrough session buffer if it's running, else nil."
-  (let ((buffer (get-buffer (godel-agent-buffer-name (plist-get task :worktree)
-                                                     godel-reviewer-walkthrough-instance))))
-    (and (buffer-live-p buffer) (process-live-p (get-buffer-process buffer)) buffer)))
+  (cl-loop for name in (godel-reviewer--walkthrough-names task)
+           for buffer = (get-buffer name)
+           when (and (buffer-live-p buffer) (process-live-p (get-buffer-process buffer)))
+           return buffer))
 
 (defun godel-reviewer--start-session (task launch callback &optional focus)
   "Open the walkthrough session for TASK and call CALLBACK with its buffer.
 CALLBACK gets the buffer once its input box is showing; `:not-ready' if the
 session started but never showed it; nil if it didn't start or closed first
 (a message has said so).  The session takes the focus only if FOCUS: when it
-opens some time after you asked, what you're typing then must not land in it."
+opens some time after you asked, what you're typing then must not land in it.
+LAUNCH says whether it runs in Claude or in Pi."
+  (if (eq (plist-get launch :harness) 'pi)
+      (godel-pi-start-walkthrough task godel-reviewer-walkthrough-instance launch callback focus)
+    (godel-reviewer--start-claude-session task launch callback focus)))
+
+(defun godel-reviewer--start-claude-session (task launch callback focus)
+  "`godel-reviewer--start-session' for a walkthrough in Claude."
   (let* ((default-directory (plist-get task :worktree))
          ;; No GODEL_SERVER and no godel hooks: this session must not
          ;; report as the task.
@@ -811,15 +839,18 @@ opens some time after you asked, what you're typing then must not land in it."
                                    (funcall callback nil)))))))))
 
 (defun godel-reviewer--send-prompt (buffer prompt)
-  "Type PROMPT into the session in BUFFER and press return.
+  "Send PROMPT to the walkthrough session in BUFFER.
 Does nothing if you've closed the session meanwhile."
-  (when (buffer-live-p buffer)
+  (cond
+   ((not (buffer-live-p buffer)))
+   ((godel-pi-buffer-p buffer) (godel-pi-send buffer prompt))
+   (t
     (with-current-buffer buffer
       (ghostel-paste-string prompt)
       (run-with-timer 0.2 nil (lambda ()
                                 (when (buffer-live-p buffer)
                                   (with-current-buffer buffer
-                                    (ghostel-send-key "return"))))))))
+                                    (ghostel-send-key "return")))))))))
 
 (defun godel-reviewer--open-walkthrough (task launch briefing diff origin waited token)
   "Open TASK's walkthrough session, then send its first message.
@@ -881,7 +912,8 @@ input box is ready."
          (prepared (godel-reviewer--take-prepared id))   ; (TIME . BRIEFING-or-nil)
          (waited (and (not prepared) (godel-reviewer--author-session-p task)))
          (token (godel-reviewer--walkthrough-begin id)))
-    (godel-models-ensure-proxy
+    (godel-reviewer--prepare
+     task entry
      (lambda (ok &optional err)
        ;; Whatever goes wrong must free the next `v w', not block it for good.
        (condition-case failure

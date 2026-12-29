@@ -50,7 +50,7 @@ hooks, the board, and the review loop.
 
 | Topic | Decision |
 |---|---|
-| Agent | Claude only, behind a small backend interface |
+| Agent | Claude Code by default, or Pi, chosen per task and per reviewer (2026-12-29; Claude only before that). Design and reasoning in `PI-PLAN.md` |
 | Session layer | Build on `claude-code-ide`; if it blocks us, switch to plain ghostel + `claude` |
 | CLI | `notdiamond-claude`. Do not use the `claude` on PATH, which is Paradev's wrapper |
 | Claude binary | `claudeBinaryPath` in `~/.notdiamond/config.json` points at `~/.local/bin/claude`, so sessions don't go through Paradev's wrapper (set 2026-11-11) |
@@ -94,7 +94,9 @@ lisp/godel/
   godel.el           ; godel-mode (global minor mode), SPC G keymap, defcustoms
   godel-task.el      ; task model and store
   godel-worktree.el  ; worktree/branch lifecycle, setup/teardown scripts
-  godel-agent.el     ; backend protocol + claude-code-ide backend
+  godel-agent.el     ; backend protocol + claude-code-ide backend; dispatches on the task's harness
+  godel-pi.el        ; the Pi harness: keys, models, sessions, headless runs, walkthroughs
+  pi/godel.ts        ; godel's extension for Pi: reports events, takes prompts, adds the review tools
   godel-tui.el       ; reading the Claude TUI: input ready, trust dialog
   godel-models.el    ; model/effort list via the SDK initialize request, cache, launch environment, proxy guard
   godel-status.el    ; hook event receiver -> state machine -> godel-event-functions
@@ -107,7 +109,7 @@ lisp/godel/
   godel-ship.el      ; author-drafted commit message and PR, push, merged state
   godel-api.el       ; godel-api-* entry points for external frontends
   bin/godel-hook     ; called by Claude Code hooks; forwards to emacsclient
-  test/              ; ERT tests (test/run-tests.sh)
+  test/              ; ERT tests (test/run-tests.sh); against a real Pi: test/run-pi-tests.sh
 ```
 
 ### Modes
@@ -132,6 +134,7 @@ lisp/godel/
 
 ```elisp
 (:id "fix-auth-a1b2" :slug "fix-auth-a1b2"     ; slug = workspace name
+ :harness pi                     ; absent or claude: Claude Code
  :title "Fix auth token refresh" :prompt "the original prompt"
  :repo "~/code/foo/" :base "master" :branch "godel/fix-auth-a1b2"
  :worktree "~/.godel/worktrees/foo/fix-auth-a1b2/"
@@ -258,8 +261,11 @@ needs-review.
 
 ### Agent backend
 
-Protocol: `godel-agent-start`, `-send`, `-stop`, `-buffer`, `-live-p`. The
-only backend wraps `claude-code-ide`. Its sessions are keyed by project root,
+Protocol: `godel-agent-start`, `-send`, `-when-ready`, `-stop`, `-buffer`,
+`-live-p`, `-prepare` and `-ask-author`. Each does what the task's harness
+needs. The Pi side is in `godel-pi.el` and described in `PI-PLAN.md`; the rest
+of this section is about Claude, which runs through `claude-code-ide`.
+Its sessions are keyed by project root,
 and each worktree counts as its own project, so each worktree gets its own
 session. Per-launch settings are applied by binding variables around the
 launch call:
@@ -1299,6 +1305,8 @@ the end):
   matching an existing PR's draft state; a new PR after a closed or merged
   one; a note to the author after each ship, kept until its session can
   take it.
+
+**Pi as a second harness.** Built 2026-12-29; see `PI-PLAN.md`.
 
 **Next: remote host.** See `REMOTE-PLAN.md`. It replaces the old Phase 3
 (a local tmux backend) and includes mobile access.

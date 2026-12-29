@@ -3,11 +3,12 @@
 ;;; Commentary:
 ;; `godel-new-task' asks for a chat (no repository) or a project task (a
 ;; worktree of a repository).  Either opens a transient to choose base branch
-;; (projects only), model, effort and permission mode, then a compose buffer
+;; (projects only), harness (Claude or Pi), model, effort and permission mode,
+;; then a compose buffer
 ;; (or the minibuffer) for the prompt.  Submitting creates the task and runs,
 ;; asynchronously:
-;; worktree + setup script (or the chat's folder) -> proxy guard -> Claude
-;; launch -> prompt.
+;; worktree + setup script (or the chat's folder) -> proxy guard -> launch ->
+;; prompt.
 ;; See PLAN.md, "New task".
 
 ;;; Code:
@@ -25,6 +26,14 @@
 (defvar godel-new--repo nil
   "Repo the open new-task transient is for (for a chat, `godel-task-chat-root').")
 
+(defvar godel-new--harness 'claude
+  "Harness whose models are offered: `claude', `pi', or `any' for both.
+In the open new-task transient, the harness of the new task.")
+
+(defun godel-new--pi-p ()
+  "Non-nil if the open new-task transient is for a Pi task."
+  (eq godel-new--harness 'pi))
+
 (defun godel-new--chat-p ()
   "Non-nil if the open new-task transient is for a chat."
   (godel-task-chat-root-p godel-new--repo))
@@ -32,22 +41,34 @@
 ;;;; Readers
 
 (defun godel-new--model-label (m)
-  (format "%-22s %s" (plist-get m :name) (plist-get m :description)))
+  "Model entry M as a line of the list; says \"Pi\" where both kinds are listed."
+  (format "%-22s %s"
+          (if (eq godel-new--harness 'any) (godel-models-label m) (plist-get m :name))
+          (plist-get m :description)))
+
+(defun godel-new--models ()
+  "The models to offer for `godel-new--harness'."
+  (if (eq godel-new--harness 'any)
+      (append (godel-models-for 'claude) (when (godel-pi-installed-p) (godel-models-for 'pi)))
+    (godel-models-for godel-new--harness)))
 
 (defun godel-new--read-model (prompt _initial _history)
-  "Read a model value, showing names and descriptions like /model."
-  (let* ((models (godel-models))
+  "Read a model value, showing names and descriptions like /model.
+The default is `godel-default-model' if it is one of those offered."
+  (let* ((models (godel-new--models))
          (choices (mapcar (lambda (m) (cons (godel-new--model-label m) m)) models))
-         (default (cl-find godel-default-model models
-                           :key (lambda (m) (plist-get m :value)) :test #'equal))
+         (default (cl-some (lambda (value)
+                             (cl-find value models
+                                      :key (lambda (m) (plist-get m :value)) :test #'equal))
+                           (list godel-default-model (godel-models-default godel-new--harness))))
          (pick (completing-read prompt (mapcar #'car choices) nil t nil nil
                                 (and default (godel-new--model-label default)))))
     (plist-get (cdr (assoc pick choices)) :value)))
 
 (defun godel-new--current-model ()
-  (or (godel-models-find (or (transient-arg-value "--model=" (transient-get-value))
-                             godel-default-model))
-      (godel-models-find godel-default-model)))
+  (let ((default (godel-models-default godel-new--harness)))
+    (or (godel-models-find (or (transient-arg-value "--model=" (transient-get-value)) default))
+        (godel-models-find default))))
 
 (defun godel-new--read-effort (prompt _initial _history)
   (completing-read prompt (godel-models-efforts (godel-new--current-model))
@@ -65,23 +86,44 @@
 
 ;;;; Transient
 
+(defun godel-new--default-args (&optional base)
+  "The menu's starting arguments for the current harness, with BASE if given."
+  (append (when base (list (concat "--base=" base)))
+          (list (concat "--model=" (godel-models-default godel-new--harness))
+                (concat "--effort=" godel-default-effort))))
+
+(defun godel-new-switch-harness ()
+  "Switch the open new-task menu between Claude and Pi.
+The model goes back to the harness's default; the base branch stays."
+  (interactive)
+  (unless (or (godel-new--pi-p) (godel-pi-installed-p))
+    (user-error "godel: Pi isn't installed (see \"Pi\" in the manual)"))
+  (let ((base (transient-arg-value "--base=" (transient-args 'godel-new-task-menu))))
+    (setq godel-new--harness (if (godel-new--pi-p) 'claude 'pi))
+    (transient-setup 'godel-new-task-menu nil nil :value (godel-new--default-args base))))
+
 (transient-define-prefix godel-new-task-menu ()
   "Create a godel task."
   :value (lambda ()
-           (append (unless (godel-new--chat-p)
-                     (list (concat "--base=" (godel-new--default-base godel-new--repo))))
-                   (list (concat "--model=" godel-default-model)
-                         (concat "--effort=" godel-default-effort))))
+           (godel-new--default-args (unless (godel-new--chat-p)
+                                      (godel-new--default-base godel-new--repo))))
   [:description
    (lambda () (if (godel-new--chat-p) "New chat"
                 (format "New task in %s" (abbreviate-file-name godel-new--repo))))
    ("-b" "base branch" "--base=" :reader godel-new--read-base :always-read t
     :if-not godel-new--chat-p)
+   ("h" godel-new-switch-harness :transient nil
+    :description (lambda ()
+                   (if (godel-new--pi-p)
+                       "harness: Pi (runs every tool without asking)"
+                     "harness: Claude")))
    ("-m" "model" "--model=" :reader godel-new--read-model :always-read t)
-   ;; Every model gets it as --effort, Not Diamond too (see PLAN.md).
+   ;; Every Claude model gets it, Not Diamond too (see PLAN.md); in Pi, Not
+   ;; Diamond doesn't (`godel-pi-launch').
    ("-e" "effort" "--effort=" :reader godel-new--read-effort :always-read t)
    ("-p" "permission mode" "--permission-mode="
-    :choices ("default" "acceptEdits" "plan" "auto"))]
+    :choices ("default" "acceptEdits" "plan" "auto") :if-not godel-new--pi-p)
+   ("-p" "read-only" "--permission-mode=plan" :if godel-new--pi-p)]
   ["Prompt"
    ("c" "compose" godel-new-task-compose)
    ("RET" "quick (minibuffer)" godel-new-task-quick)])
@@ -104,9 +146,10 @@ REPO is the repository to use for the latter; see `godel-new-project-task'."
   (transient-setup 'godel-new-kind-menu))
 
 (defun godel-new-chat ()
-  "Create a chat: a Claude session in a new folder, without a repository."
+  "Create a chat: an agent session in a new folder, without a repository."
   (interactive)
-  (setq godel-new--repo (godel-task-chat-root))
+  (setq godel-new--repo (godel-task-chat-root)
+        godel-new--harness godel-default-harness)
   (transient-setup 'godel-new-task-menu))
 
 (defun godel-new-project-task (&optional repo)
@@ -116,16 +159,20 @@ REPO is the repository to use for the latter; see `godel-new-project-task'."
         (or repo
             (godel-task-repo-root default-directory)
             (godel-task-repo-root (read-directory-name "godel: repository: "))
-            (user-error "godel: not a git repository")))
+            (user-error "godel: not a git repository"))
+        godel-new--harness godel-default-harness)
   (transient-setup 'godel-new-task-menu))
 
 (defun godel-new--args ()
-  (let ((args (transient-args 'godel-new-task-menu)))
-    (list :base (transient-arg-value "--base=" args)
-          :model (or (transient-arg-value "--model=" args) godel-default-model)
-          :effort (transient-arg-value "--effort=" args)
-          :permission-mode (or (transient-arg-value "--permission-mode=" args)
-                               godel-default-permission-mode))))
+  (let* ((args (transient-args 'godel-new-task-menu))
+         (model (or (transient-arg-value "--model=" args)
+                    (godel-models-default godel-new--harness))))
+    (append (list :base (transient-arg-value "--base=" args)
+                  :model model
+                  :effort (transient-arg-value "--effort=" args)
+                  :permission-mode (or (transient-arg-value "--permission-mode=" args)
+                                       godel-default-permission-mode))
+            (when (eq (godel-models-harness model) 'pi) (list :harness 'pi)))))
 
 (defun godel-new-task-compose ()
   "Write the prompt in a compose buffer.  The first line is the title."
@@ -134,7 +181,7 @@ REPO is the repository to use for the latter; see `godel-new-project-task'."
     (godel-compose repo 'task
                    (format "New %s (%s) · first line = title"
                            (if (godel-task-chat-root-p repo) "chat" "task")
-                           (plist-get (godel-models-find (plist-get args :model)) :name))
+                           (godel-models-label (godel-models-find (plist-get args :model))))
                    (lambda (text) (godel-new--create repo args text)))))
 
 (defun godel-new-task-quick ()

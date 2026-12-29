@@ -11,6 +11,8 @@
 ;;   and the proxy sends through unrouted; the router needs no flag.  Both get
 ;;   the effort as --effort.  No launch carries the wrapper's pin variables
 ;;   (see `godel-pin-variables').
+;; - Pi's models are in godel-pi.el.  Their values contain a slash; the
+;;   functions here that take a value or an entry accept both kinds.
 ;; - `godel-models-ensure-proxy' makes sure the notdiamond proxy is running
 ;;   and was not started with a pin variable in its environment (which would
 ;;   turn routing off for every session).
@@ -72,6 +74,11 @@ Each entry is a plist with :value, :name, :description, :efforts and
   :group 'godel
   :type 'string)
 
+(defcustom godel-default-harness 'claude
+  "The program that runs a new task's agent: `claude' (Claude Code) or `pi'."
+  :group 'godel
+  :type '(choice (const :tag "Claude Code" claude) (const :tag "Pi" pi)))
+
 (defcustom godel-default-effort "medium"
   "Effort for new tasks and reviewers, on any model.
 Every model gets it as --effort.  For Not Diamond that is only a starting
@@ -108,6 +115,36 @@ so dropping it there changes nothing; the pin variables are what matter.")
 (defun godel-models-cache-file ()
   (expand-file-name "models.eld" godel-directory))
 
+;;;; Harnesses
+
+(declare-function godel-pi-value-p "godel-pi" (value))
+(declare-function godel-pi-find "godel-pi" (value))
+(declare-function godel-pi-models "godel-pi" ())
+(declare-function godel-pi-refresh "godel-pi" (&optional callback))
+(declare-function godel-pi-installed-p "godel-pi" ())
+(declare-function godel-pi-launch "godel-pi" (entry effort))
+(defvar godel-pi-default-model)
+
+(defun godel-models-harness (value)
+  "The harness that runs model VALUE: `pi' or `claude'."
+  (if (and (fboundp 'godel-pi-value-p) (godel-pi-value-p value)) 'pi 'claude))
+
+(defun godel-models-harness-name (harness)
+  "HARNESS as shown to you."
+  (if (eq harness 'pi) "Pi" "Claude"))
+
+(defun godel-models-label (entry)
+  "ENTRY's name, saying so if it runs in Pi."
+  (concat (if (eq (plist-get entry :harness) 'pi) "Pi · " "") (plist-get entry :name)))
+
+(defun godel-models-for (harness)
+  "The models to offer for HARNESS."
+  (if (eq harness 'pi) (godel-pi-models) (godel-models)))
+
+(defun godel-models-default (harness)
+  "The value of the default model for new tasks on HARNESS."
+  (if (eq harness 'pi) godel-pi-default-model godel-default-model))
+
 ;;;; Model list
 
 (defvar godel-models--cache nil
@@ -126,11 +163,13 @@ ignored.")
 
 (defun godel-models-find (value)
   "Return the model entry whose :value is VALUE, or nil."
-  (cl-find value (godel-models) :key (lambda (m) (plist-get m :value)) :test #'equal))
+  (if (eq (godel-models-harness value) 'pi)
+      (godel-pi-find value)
+    (cl-find value (godel-models) :key (lambda (m) (plist-get m :value)) :test #'equal)))
 
 (defun godel-models-router-p (entry)
   "Non-nil if ENTRY is the Not Diamond router (identified by :resolved)."
-  (string-prefix-p "notdiamond" (or (plist-get entry :resolved) "")))
+  (string-match-p "\\`\\(?:[^/]+/\\)?notdiamond" (or (plist-get entry :resolved) "")))
 
 (defun godel-models-parse-initialize (output)
   "Parse the model list out of OUTPUT from an `initialize' request.
@@ -228,7 +267,14 @@ CALLBACK, if non-nil, is called with the new list (or nil on failure)."
      (unless (equal versions (plist-get godel-models--cache :versions))
        (godel-models-refresh)))))
 
-(defalias 'godel-refresh-model-options #'godel-models-refresh)
+(defun godel-refresh-model-options ()
+  "Read the model lists again: Claude's, and Pi's if it's installed.
+Also reads Pi's API keys again."
+  (interactive)
+  (godel-models-refresh)
+  (when (and (fboundp 'godel-pi-installed-p) (godel-pi-installed-p))
+    (godel-pi-refresh (lambda (models)
+                        (when models (message "godel: %d Pi models" (length models)))))))
 
 ;;;; Launch environment
 
@@ -256,13 +302,17 @@ launch (the wrapper starts it on the router; `godel-agent-flags' adds
 EFFORT is non-nil.
 
 EFFORT must be a string or nil; anything else signals here, before anything
-is started, rather than failing when the process is."
+is started, rather than failing when the process is.
+
+For a Pi ENTRY the plist has :harness `pi' and no :env (`godel-pi-launch')."
   (cl-check-type effort (or null string))
-  (list :env (godel-models--clean-env env)
-        :args (append (unless (godel-models-router-p entry)
-                        (list "--model" (plist-get entry :value)))
-                      (and effort (list "--effort" effort)))
-        :expect (plist-get entry :resolved)))
+  (if (eq (plist-get entry :harness) 'pi)
+      (godel-pi-launch entry effort)
+    (list :env (godel-models--clean-env env)
+          :args (append (unless (godel-models-router-p entry)
+                          (list "--model" (plist-get entry :value)))
+                        (and effort (list "--effort" effort)))
+          :expect (plist-get entry :resolved))))
 
 (defun godel-models-inherited-pins ()
   "Return the pin variables set in Emacs's own environment."

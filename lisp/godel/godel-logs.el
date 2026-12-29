@@ -2,8 +2,9 @@
 
 ;;; Commentary:
 ;; `godel-logs-toggle' (SPC G l) opens a panel along the bottom of the frame
-;; that follows `notdiamond logs -f', showing only the requests of the Claude
-;; session of the task (or chat) you're in.
+;; that follows `notdiamond logs -f', showing only the requests of the session
+;; of the task (or chat) you're in.  Pi sends its session ID to the proxy too,
+;; but its OpenAI and Gemini requests don't go there, so they have no log.
 ;;
 ;; The CLI's table doesn't say which session a request belongs to; its --json
 ;; entries do (`ccSessionId').  So each panel runs `notdiamond logs --json -f',
@@ -28,6 +29,7 @@
 (require 'subr-x)
 (require 'godel-task)
 (require 'godel-models)
+(require 'godel-pi)
 (require 'godel-board)
 
 (declare-function evil-define-key* "evil-core" (state keymap key def &rest bindings))
@@ -125,7 +127,7 @@ The log also has lines that aren't JSON (the proxy's own messages)."
   "g r" #'godel-logs-restart)
 
 (define-derived-mode godel-logs-mode special-mode "godel-logs"
-  "The Not Diamond requests of a task's Claude session, as they come in."
+  "The Not Diamond requests of a task's session, as they come in."
   (setq truncate-lines t)
   (setq-local revert-buffer-function (lambda (&rest _) (godel-logs-restart)))
   (setq header-line-format
@@ -256,7 +258,7 @@ CHANGE is `deleted' when the task is torn down; the panel goes with it."
 ;;;###autoload
 (defun godel-logs-toggle ()
   "Show or close the Not Diamond requests of the session you're in.
-That is the Claude session of the current workspace's task or chat.  The panel
+That is the session of the current workspace's task or chat.  The panel
 lists its requests so far and follows new ones, like `notdiamond logs -f'."
   (interactive)
   (let* ((task (or (godel-board--workspace-task) (user-error "godel: not in a task's workspace")))
@@ -265,7 +267,10 @@ lists its requests so far and follows new ones, like `notdiamond logs -f'."
     (cond ((and buffer (get-buffer-window buffer)) (godel-logs--kill buffer))
           (buffer (godel-logs--show buffer))
           ((null (plist-get task :session-id))
-           (user-error "godel: %s has no Claude session yet" (plist-get task :id)))
+           (user-error "godel: %s has no session yet" (plist-get task :id)))
+          ((and (godel-task-pi-p task) (not (godel-pi-proxied-p (plist-get task :model))))
+           (user-error "godel: requests to %s go straight to it, not through Not Diamond, so there is no log"
+                       (godel-pi-provider (plist-get task :model))))
           (t
            (setq buffer (get-buffer-create name))
            (with-current-buffer buffer

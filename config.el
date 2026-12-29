@@ -575,7 +575,8 @@ This must run BEFORE LSP starts so executable-find works correctly."
 ;; vertically), Claude, then magit or a diff once you open one (`SPC G g').
 ;; Until then Claude has the main window area to itself.
 ;; Side windows on the same side stack vertically, so Claude can't be a side
-;; window next to the sidebar.  A task's main Claude session (`*claude-code[REPO/SLUG]*')
+;; window next to the sidebar.  A task's main session (`*claude-code[REPO/SLUG]*', or
+;; `*pi[REPO/SLUG]*' if its agent runs in Pi, which is laid out just like Claude)
 ;; is instead split off the left edge of the main window area, just right of the
 ;; sidebar, and dedicated so other displays (magit, diffs) don't take it over.
 ;; Every other session keeps claude-code-ide's own right side window: sessions in
@@ -609,10 +610,11 @@ Paired with `my/claude-code-fractions': the first while Claude's share is the
 first fraction.")
 
 (defun my/claude-code-main-session-p (buffer)
-  "Non-nil if BUFFER is the main Claude session of a godel task.
-godel names those `*claude-code[REPO/SLUG]*' (`godel-agent-buffer-name'); other
-projects' sessions have no slash, and extra instances have a `:instance'."
-  (string-match-p "\\`\\*claude-code\\[[^]:/]+/[^]:]+\\]\\*\\'" (buffer-name buffer)))
+  "Non-nil if BUFFER is the main session, Claude's or Pi's, of a godel task.
+godel names those `*claude-code[REPO/SLUG]*' (`godel-agent-buffer-name') and
+`*pi[REPO/SLUG]*' (`godel-pi-buffer-name'); other projects' sessions have no
+slash, and extra instances have a `:instance'."
+  (string-match-p "\\`\\*\\(?:claude-code\\|pi\\)\\[[^]:/]+/[^]:]+\\]\\*\\'" (buffer-name buffer)))
 
 (defun my/claude-code-main-session-window-p (window)
   "Non-nil if WINDOW is a main-area window showing a task's main Claude session."
@@ -621,10 +623,10 @@ projects' sessions have no slash, and extra instances have a `:instance'."
        (my/claude-code-main-session-p (window-buffer window))))
 
 (defun my/claude-code-side-session-window-p (window)
-  "Non-nil if WINDOW is a Claude side window (not a task's main session)."
+  "Non-nil if WINDOW is a Claude or Pi side window (not a task's main session)."
   (and (window-live-p window)
        (window-parameter window 'window-side)
-       (string-prefix-p "*claude-code[" (buffer-name (window-buffer window)))))
+       (string-match-p "\\`\\*\\(?:claude-code\\|pi\\)\\[" (buffer-name (window-buffer window)))))
 
 (defun my/claude-code-ediff-up-p ()
   "Non-nil if an ediff control buffer is showing in the selected frame."
@@ -695,6 +697,12 @@ It takes the whole area if nothing else is there, else a share on the left."
 (advice-add 'claude-code-ide--display-buffer-in-side-window
             :around #'my/claude-code-display-advice)
 
+(defun my/claude-code-show-folder-instead (window folder)
+  "Show FOLDER in WINDOW, a session's, which can't be deleted.
+See `my/claude-code-hide-advice'."
+  (set-window-dedicated-p window nil)
+  (set-window-buffer window (dired-noselect folder)))
+
 (defun my/claude-code-hide-advice (orig session)
   "Hide SESSION's window even when it is the frame's main window (around ORIG).
 `delete-window' refuses to delete the only window besides side windows, which
@@ -706,10 +714,9 @@ session by the current directory, so from there it can bring Claude back."
     (if (and window (not (window-deletable-p window)))
         (progn
           (claude-code-ide--touch-session session)
-          (set-window-dedicated-p window nil)
-          (set-window-buffer window (dired-noselect
-                                     (or (claude-code-ide-mcp-session-project-dir session)
-                                         (buffer-local-value 'default-directory buffer)))))
+          (my/claude-code-show-folder-instead
+           window (or (claude-code-ide-mcp-session-project-dir session)
+                      (buffer-local-value 'default-directory buffer))))
       (funcall orig session))))
 (advice-add 'claude-code-ide--toggle-existing-window
             :around #'my/claude-code-hide-advice)
@@ -781,6 +788,40 @@ fixed widths instead (`my/claude-code-side-widths')."
   (claude-code-ide-emacs-tools-setup)  ; Optionally enable Emacs MCP tools
   (advice-add 'claude-code-ide-insert-at-mentioned :after
               (lambda (&rest _) (claude-code-ide-switch-to-buffer))))
+;; In a godel task whose agent runs in Pi, these keys act on the Pi session.  The
+;; other `SPC c' keys are Claude Code's own.
+(defun my/pi-session ()
+  "The Pi session you're in: this buffer, or the current godel task's; or nil."
+  (and (featurep 'godel)
+       (if (godel-pi-buffer-p (current-buffer))
+           (current-buffer)
+         (godel-board-pi-session))))
+
+(defun my/agent-toggle ()
+  "Show or hide the agent's window: Pi's in a Pi task, else Claude's."
+  (interactive)
+  (if-let* ((buffer (my/pi-session)))
+      (let ((window (get-buffer-window buffer)))
+        (cond ((null window) (claude-code-ide--display-buffer-in-side-window buffer))
+              ((window-deletable-p window) (delete-window window))
+              (t (my/claude-code-show-folder-instead
+                  window (buffer-local-value 'default-directory buffer)))))
+    (call-interactively #'claude-code-ide-toggle)))
+
+(defun my/agent-send-prompt ()
+  "Read a prompt in the minibuffer and send it to the agent: Pi's or Claude's."
+  (interactive)
+  (if-let* ((buffer (my/pi-session)))
+      (godel-pi-send buffer (read-string "Pi prompt: "))
+    (call-interactively #'claude-code-ide-send-prompt)))
+
+(defun my/agent-send-escape ()
+  "Press Escape in the agent's session, which interrupts it: Pi's or Claude's."
+  (interactive)
+  (if-let* ((buffer (my/pi-session)))
+      (godel-pi-interrupt buffer)
+    (call-interactively #'claude-code-ide-send-escape)))
+
 (map! :leader
       :prefix ("c" . "Claude Code")
       :desc "Menu" "m" #'claude-code-ide-menu
@@ -790,12 +831,12 @@ fixed widths instead (`my/claude-code-side-widths')."
       :desc "Stop for project" "q" #'claude-code-ide-stop
       :desc "Switch to project session buffer" "b" #'claude-code-ide-switch-to-buffer
       :desc "List sessions" "l" #'claude-code-ide-list-sessions
-      :desc "Toggle window" "t" #'claude-code-ide-toggle
+      :desc "Toggle window" "t" #'my/agent-toggle
       :desc "Toggle recent" "T" #'claude-code-ide-toggle-recent
       :desc "Toggle width" "w" #'claude-code-ide-toggle-width
-      :desc "Send prompt" "p" #'claude-code-ide-send-prompt
+      :desc "Send prompt" "p" #'my/agent-send-prompt
       :desc "Send selection (@)" "a" #'claude-code-ide-insert-at-mentioned
-      :desc "Send escape" "e" #'claude-code-ide-send-escape
+      :desc "Send escape" "e" #'my/agent-send-escape
       :desc "Check status" "S" #'claude-code-ide-check-status
       :desc "Show debug" "d" #'claude-code-ide-show-debug
       :desc "Clear debug" "D" #'claude-code-ide-clear-debug

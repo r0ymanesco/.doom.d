@@ -12,6 +12,9 @@
 ;; the chat's :repo, and the board groups chats under it), and a chat has no
 ;; :branch or :base.  `godel-task-chat-p' tells the two apart.
 ;;
+;; :harness says which program runs the agent, `claude' or `pi'
+;; (`godel-task-harness'); tasks from before there was a choice have none.
+;;
 ;; Every change goes through `godel-task-update', which saves the repo's
 ;; store and runs `godel-event-functions'.
 
@@ -179,6 +182,14 @@ won't ever finish: it has failed, and `v r' must not refuse for good."
 
 ;;;; Access
 
+(defun godel-task-harness (task)
+  "The program that runs TASK's agent: `claude' or `pi'."
+  (or (plist-get task :harness) 'claude))
+
+(defun godel-task-pi-p (task)
+  "Non-nil if TASK's agent runs in Pi."
+  (eq (godel-task-harness task) 'pi))
+
 (defun godel-task-get (id)
   "Return the task with ID, or nil."
   (gethash id godel-task--tasks))
@@ -194,11 +205,12 @@ won't ever finish: it has failed, and `v r' must not refuse for good."
            :key (lambda (task) (plist-get task :session-id)) :test #'equal))
 
 (defun godel-task-has-conversation-p (task)
-  "Non-nil if TASK's Claude session has a saved conversation to resume.
+  "Non-nil if TASK's session has a saved conversation to resume.
 The SessionStart hook reports the transcript's path before Claude writes
 the file, which it does only once a message has been exchanged.  A session
 stopped before that (e.g. on a model mismatch) leaves a path but no file,
-and `claude --resume' on it exits with \"No conversation found\"."
+and `claude --resume' on it exits with \"No conversation found\".  Pi too
+writes the file only once there is something in it."
   (when-let* ((transcript (plist-get task :transcript)))
     (file-exists-p transcript)))
 

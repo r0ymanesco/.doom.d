@@ -1,15 +1,17 @@
-;;; godel-agent.el --- Claude sessions for godel tasks -*- lexical-binding: t -*-
+;;; godel-agent.el --- Agent sessions for godel tasks -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; The agent backend.  The only backend wraps claude-code-ide (ghostel
-;; terminal).  Every launch:
+;; The agent backend.  A task's harness says which program runs its agent:
+;; Claude Code, through claude-code-ide (ghostel terminal), or Pi
+;; (godel-pi.el).  The functions here take a task and do the right thing for
+;; its harness.  Every Claude launch:
 ;;   1. makes sure the notdiamond proxy is running cleanly (proxy guard),
 ;;   2. builds the environment and flags with `godel-models-launch-env'
 ;;      (the model is chosen with --model; pin variables removed),
 ;;   3. starts claude-code-ide in the task's worktree with godel's hooks,
 ;;   4. answers the trust dialog if Claude shows one (asking first),
 ;;   5. on SessionStart checks the model, then sends the pending prompt.
-;; See PLAN.md, "Agent backend" and "Model and effort".
+;; See PLAN.md, "Agent backend" and "Model and effort", and PI-PLAN.md.
 
 ;;; Code:
 
@@ -19,6 +21,7 @@
 (require 'seq)
 (require 'godel-task)
 (require 'godel-models)
+(require 'godel-pi)
 (require 'godel-status)
 (require 'godel-tui)
 
@@ -73,7 +76,9 @@ don't collide; other directories keep claude-code-ide's usual name."
 
 (defun godel-agent-buffer (task)
   "Return TASK's live session buffer, or nil."
-  (let ((buf (get-buffer (godel-agent-buffer-name (plist-get task :worktree)))))
+  (let ((buf (get-buffer (if (godel-task-pi-p task)
+                             (godel-pi-buffer-name task)
+                           (godel-agent-buffer-name (plist-get task :worktree))))))
     (and (buffer-live-p buf) buf)))
 
 (defun godel-agent-live-p (task)
@@ -82,8 +87,10 @@ don't collide; other directories keep claude-code-ide's usual name."
     (process-live-p (get-buffer-process buf))))
 
 (defun godel-agent-session-window-p (window)
-  "Non-nil if WINDOW shows a Claude session buffer."
-  (string-prefix-p "*claude-code[" (buffer-name (window-buffer window))))
+  "Non-nil if WINDOW shows an agent session's buffer."
+  (let ((buffer (window-buffer window)))
+    (or (string-prefix-p "*claude-code[" (buffer-name buffer))
+        (godel-pi-buffer-p buffer))))
 
 (defun godel-agent-content-window (&optional strict)
   "A live window in the main area for showing magit, diffs and files.
@@ -207,8 +214,11 @@ directory would make claude-code-ide ask for an instance name."
                                                (plist-get task :state)
                                              'idle)))
     (godel-task-update id :state 'setting-up
-                       :last-event (if resume "resuming the session" "checking the notdiamond proxy"))
-    (godel-models-ensure-proxy
+                       :last-event (cond (resume "resuming the session")
+                                         ((godel-task-pi-p task) "getting Pi ready")
+                                         (t "checking the notdiamond proxy")))
+    (godel-agent-prepare
+     (plist-get task :model)
      (lambda (ok &optional err)
        (if (not ok)
            (progn (godel-task-update id :state 'stopped :last-event (or err "proxy check failed"))
@@ -225,6 +235,12 @@ directory would make claude-code-ide ask for an instance name."
                   (godel-agent--launched id nil))))))))
 
 (defun godel-agent--launch (task resume)
+  "Start TASK's session, or with RESUME bring it back."
+  (if (godel-task-pi-p task)
+      (godel-pi-start task (godel-agent--server-socket))
+    (godel-agent--launch-claude task resume)))
+
+(defun godel-agent--launch-claude (task resume)
   (require 'claude-code-ide)
   (let* ((id (plist-get task :id))
          (entry (or (godel-models-find (plist-get task :model))
@@ -243,6 +259,14 @@ directory would make claude-code-ide ask for an instance name."
                        :last-event (format "starting Claude on %s" (plist-get entry :name)))
     (save-window-excursion (claude-code-ide))
     (godel-agent--watch-trust id)))
+
+(defun godel-agent-prepare (value callback)
+  "Get everything ready to run model VALUE, then call CALLBACK with t.
+CALLBACK gets nil and the reason if that isn't possible.  For Claude that is
+the notdiamond proxy; for Pi see `godel-pi-prepare'."
+  (if (eq (godel-models-harness value) 'pi)
+      (godel-pi-prepare value callback)
+    (godel-models-ensure-proxy callback)))
 
 (defun godel-agent--started-p (id)
   "Non-nil once task ID's session has reported SessionStart."
@@ -348,8 +372,14 @@ and /proc/PID/environ.  Returns (OK . DETAIL).
 
 (defun godel-agent--on-session-start (task ok)
   "SessionStart handler: stop on a model mismatch, else send the prompt.
-Resumed sessions don't report a model, so their processes are checked."
+Resumed Claude sessions don't report a model, so their processes are checked.
+A Pi session also says where the model's requests go, which must be the proxy
+for Claude models."
   (let ((id (plist-get task :id)))
+    (when-let* (((and ok (godel-task-pi-p task)))
+                (problem (godel-pi-address-problem (plist-get task :model) (plist-get task :base-url))))
+      (setq task (godel-task-update id :state 'model-mismatch :last-event problem)
+            ok nil))
     (when (and ok (plist-get task :model-check-pending))
       (pcase-let ((`(,good . ,detail)
                    (godel-agent-check-launch (godel-agent--session-procs task)
@@ -365,10 +395,10 @@ Resumed sessions don't report a model, so their processes are checked."
       (message "godel: %s %s; stopping it" id (plist-get task :last-event))
       (godel-agent-stop task))
      ((plist-get task :pending-prompt)
-      (godel-tui-wait
-       (godel-agent-buffer task) #'godel-tui-input-ready-p 15
-       (lambda (text)
-         (if (not text)
+      (godel-agent-when-ready
+       task 15
+       (lambda (ready)
+         (if (not ready)
              (godel-task-update id :state 'needs-attention
                                 :last-event "couldn't send the prompt; it's saved on the task")
            (godel-agent-send (godel-task-get id) (plist-get task :pending-prompt))
@@ -411,15 +441,64 @@ nil."
 
 ;;;; Talking to a session
 
+(defun godel-agent-when-ready (task timeout callback)
+  "Call CALLBACK with non-nil once TASK's running session takes a prompt.
+It gets nil after TIMEOUT seconds, or if the session ends first."
+  (let ((buffer (godel-agent-buffer task)))
+    (if (godel-task-pi-p task)
+        (godel-pi-wait-ready buffer timeout callback)
+      (godel-tui-wait buffer #'godel-tui-input-ready-p timeout callback))))
+
 (defun godel-agent-send (task text)
   "Send TEXT to TASK's session as a prompt."
   (let ((buffer (or (godel-agent-buffer task)
                     (user-error "godel: %s has no running session" (plist-get task :id)))))
-    (with-current-buffer buffer (ghostel-paste-string text))
-    ;; Give the TUI a moment to take the paste before submitting it.
-    (run-with-timer 0.2 nil (lambda ()
-                              (when (buffer-live-p buffer)
-                                (with-current-buffer buffer (ghostel-send-key "return")))))))
+    (if (godel-task-pi-p task)
+        (godel-pi-send buffer text)
+      (with-current-buffer buffer (ghostel-paste-string text))
+      ;; Give the TUI a moment to take the paste before submitting it.
+      (run-with-timer 0.2 nil (lambda ()
+                                (when (buffer-live-p buffer)
+                                  (with-current-buffer buffer (ghostel-send-key "return"))))))))
+
+(defun godel-agent-prepare-author (task callback)
+  "Get ready to ask TASK's author something, then call CALLBACK.
+For when something else is being prepared anyway: a Claude author needs only
+the proxy, which that has started, and if a Pi author can't be asked, asking
+it says why."
+  (if (godel-task-pi-p task)
+      (godel-agent-prepare (plist-get task :model) (lambda (&rest _) (funcall callback)))
+    (funcall callback)))
+
+(defun godel-agent-author-launch (task)
+  "The launch settings of TASK's own model and effort.
+Signals an error if the task's are malformed."
+  (godel-models-launch-env (or (godel-models-find (plist-get task :model))
+                               (godel-models-find "notdiamond[1m]"))
+                           (or (plist-get task :effort) godel-default-effort)))
+
+(defun godel-agent-ask-author (task prompt claude-flags callback)
+  "Ask TASK's author PROMPT without touching its session; return the process.
+A headless, read-only fork of the session answers, or a fresh one on the
+task's model if there is no saved conversation.  CALLBACK gets the exit status
+and the output, in which the answer is the \"result\" JSON line of a headless
+Claude run, whatever the harness.  CLAUDE-FLAGS make Claude read-only.
+Needs `godel-agent-prepare' first."
+  (if (godel-task-pi-p task)
+      (godel-pi-ask-author task prompt callback)
+    (let ((launch (godel-agent-author-launch task)) ; so the fork is its own self
+           (default-directory (plist-get task :worktree)))
+      (godel-models--run
+       godel-claude-program
+       (append '("-p" "--output-format" "json" "--no-session-persistence")
+               claude-flags
+               (when (and (godel-task-has-conversation-p task) (plist-get task :session-id))
+                 (list "--resume" (plist-get task :session-id) "--fork-session"))
+               (plist-get launch :args))
+       callback prompt
+       ;; Without GODEL_SERVER: a fork never reports as the task, even if
+       ;; Emacs itself was started with that variable.
+       (cons "GODEL_SERVER" (plist-get launch :env))))))
 
 (defun godel-agent-stop (task)
   "Stop TASK's session (kills its terminal buffer)."

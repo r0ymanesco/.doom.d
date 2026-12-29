@@ -43,6 +43,7 @@
 (declare-function magit-status-setup-buffer "magit-status" (&optional directory))
 (defvar magit-display-buffer-function)
 (declare-function claude-code-ide--display-buffer-in-side-window "claude-code-ide" (buffer))
+(defvar godel-new--harness)
 (declare-function +workspace-switch "autoload/workspaces" (name &optional auto-create-p))
 (declare-function +workspace-exists-p "autoload/workspaces" (name))
 (declare-function +workspace-kill "autoload/workspaces" (workspace &optional inhibit-kill-p))
@@ -128,11 +129,14 @@ board) removes plain `face' properties when it fontifies."
 (defun godel-board--model-label (task)
   "TASK's model and effort, e.g. \"Sonnet/high\" or \"Not Diamond/medium\".
 The effort is the one the session is launched with: the task's, else
-`godel-default-effort'.  Not Diamond gets it too (see PLAN.md)."
+`godel-default-effort'.  Not Diamond gets it too (see PLAN.md), but not in Pi.
+A Pi task's label starts with \"Pi\"."
   (let ((m (godel-models-find (plist-get task :model))))
-    (if (null m)
-        (or (plist-get task :model) "?")
-      (format "%s/%s" (plist-get m :name) (or (plist-get task :effort) godel-default-effort)))))
+    (cond
+     ((null m) (or (plist-get task :model) "?"))
+     ((and (godel-task-pi-p task) (godel-models-router-p m)) (godel-models-label m))
+     (t (format "%s/%s" (godel-models-label m)
+                (or (plist-get task :effort) godel-default-effort))))))
 
 (defun godel-board--repo-name (task)
   (file-name-nondirectory (directory-file-name (plist-get task :repo))))
@@ -568,6 +572,13 @@ left behind if SHOW fails."
       (godel-task-get (godel-board--current-task-id))
     (godel-task-by-directory default-directory)))
 
+(defun godel-board-pi-session ()
+  "The running Pi session of the task you're in, or nil (e.g. if it's Claude's)."
+  (when-let* ((task (godel-board--workspace-task))
+              ((godel-task-pi-p task))
+              ((godel-agent-live-p task)))
+    (godel-agent-buffer task)))
+
 ;;;###autoload
 (defun godel-board-magit ()
   "Open magit-status for the task you're in, to the right of Claude."
@@ -610,7 +621,8 @@ session is being resumed, or if there is none, the task's files are shown."
           ((godel-agent-starting-p task)
            (godel-board--show-session task t))
           ((godel-agent-resumable-p task)
-           (message "godel: resuming %s's Claude session" (plist-get task :id))
+           (message "godel: resuming %s's %s session" (plist-get task :id)
+                    (godel-models-harness-name (godel-task-harness task)))
            (godel-board--show-session task t))
           (t (message "godel: no session to resume; R on the board starts one")))
     (when (fboundp 'godel-sidebar-sync) (godel-sidebar-sync))))
@@ -694,7 +706,9 @@ workspace."
 
 (defun godel-board-restart ()
   "Restart the task's session, resuming the conversation.
-Asks for the model and effort, defaulting to the current ones."
+Asks for the model and effort, defaulting to the current ones.  A
+conversation can't move between Claude and Pi, so only the models of the
+task's harness are offered, unless there is no conversation yet."
   (interactive)
   (require 'godel-new)
   (when (godel-agent-starting-p (godel-board--task))
@@ -703,10 +717,13 @@ Asks for the model and effort, defaulting to the current ones."
   (let* ((task (godel-board--task))
          (id (plist-get task :id))
          (godel-default-model (plist-get task :model))
+         (godel-new--harness (if (godel-task-has-conversation-p task) (godel-task-harness task) 'any))
          (model (godel-new--read-model "Model: " nil nil))
          (entry (godel-models-find model))
-         (effort (completing-read "Effort: " (godel-models-efforts entry) nil t nil nil
-                                  (or (plist-get task :effort) godel-default-effort)))
+         (current (or (plist-get task :effort) godel-default-effort))
+         (effort (if (and (eq (plist-get entry :harness) 'pi) (godel-models-router-p entry))
+                     current            ; not used
+                   (completing-read "Effort: " (godel-models-efforts entry) nil t nil nil current)))
          ;; Resume if the conversation was saved; reusing the ID for a fresh
          ;; start would be rejected.  A session stopped before its first
          ;; message has no conversation, and resuming it would fail.
@@ -714,7 +731,7 @@ Asks for the model and effort, defaulting to the current ones."
     (when (or (not (godel-agent-live-p task))
               (y-or-n-p (format "Stop %s's running session and restart it? " id)))
       (godel-agent-stop task)
-      (godel-task-update id :model model :effort effort)
+      (godel-task-update id :model model :effort effort :harness (godel-models-harness model))
       ;; Let claude-code-ide finish cleaning up the old session first.
       (run-with-timer 0.5 nil (lambda () (godel-agent-start (godel-task-get id) resume))))))
 

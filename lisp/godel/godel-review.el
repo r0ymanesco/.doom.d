@@ -502,13 +502,14 @@ ON-SENT, if non-nil, is called once the text has been sent."
           (if (not buffer)
               (message "godel: %s has no session to send to; R on the board starts one"
                        (plist-get task :id))
-            ;; A just-resumed session needs its input box before typing.
-            (godel-tui-wait buffer #'godel-tui-input-ready-p 20
-                            (lambda (screen)
-                              (if (not screen)
-                                  (message "godel: the session isn't ready for input; nothing sent")
-                                (godel-agent-send (godel-task-get (plist-get task :id)) text)
-                                (when on-sent (funcall on-sent)))))))))
+            ;; A just-resumed session isn't ready at once.
+            (godel-agent-when-ready
+             task 20
+             (lambda (ready)
+               (if (not ready)
+                   (message "godel: the session isn't ready for input; nothing sent")
+                 (godel-agent-send (godel-task-get (plist-get task :id)) text)
+                 (when on-sent (funcall on-sent)))))))))
 
 (defun godel-review-feedback-text (task)
   "One message with TASK's pending comments, each with the code it's about."
@@ -629,6 +630,7 @@ C edit, x delete, s send)."
 (declare-function godel-reviewer-run "godel-reviewer" (task &optional model))
 (declare-function godel-reviewer-walkthrough "godel-reviewer" (task &optional model))
 (declare-function godel-reviewer--read-model "godel-reviewer" ())
+(declare-function godel-reviewer-default-name "godel-reviewer" ())
 (declare-function godel-ship "godel-ship" (task &optional draft))
 
 (defun godel-review--insert-finding (task f)
@@ -835,14 +837,14 @@ C edit, x delete, s send)."
     ("a" (lambda () (interactive) (godel-review-ask (godel-review--menu-target) godel-review--menu-target))
      :description godel-review--ask-description)]
    ["Independent review"
-    ("r" "review (Not Diamond)"
-     (lambda () (interactive) (require 'godel-reviewer) (godel-reviewer-run (godel-review--menu-target))))
+    ("r" (lambda () (interactive) (require 'godel-reviewer) (godel-reviewer-run (godel-review--menu-target)))
+     :description (lambda () (format "review (%s)" (godel-review--reviewer-name))))
     ("R" "review on a model..."
      (lambda () (interactive) (require 'godel-reviewer)
        (godel-reviewer-run (godel-review--menu-target) (godel-reviewer--read-model))))
-    ("w" "walkthrough (Not Diamond)"
-     (lambda () (interactive) (require 'godel-reviewer)
-       (godel-reviewer-walkthrough (godel-review--menu-target))))
+    ("w" (lambda () (interactive) (require 'godel-reviewer)
+           (godel-reviewer-walkthrough (godel-review--menu-target)))
+     :description (lambda () (format "walkthrough (%s)" (godel-review--reviewer-name))))
     ("W" "walkthrough on a model..."
      (lambda () (interactive) (require 'godel-reviewer)
        (godel-reviewer-walkthrough (godel-review--menu-target) (godel-reviewer--read-model))))]
@@ -853,6 +855,11 @@ C edit, x delete, s send)."
                                          (godel-ship (godel-review--menu-target) t)))
     ("o" "open the PR in the browser" (lambda () (interactive) (require 'godel-ship)
                                         (godel-ship-browse-pr (godel-review--menu-target))))]])
+
+(defun godel-review--reviewer-name ()
+  "The default reviewer, for the menu."
+  (require 'godel-reviewer)
+  (godel-reviewer-default-name))
 
 (defun godel-review--ask-description ()
   (if godel-review--menu-target
