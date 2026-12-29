@@ -55,7 +55,7 @@ hooks, the board, and the review loop.
 | CLI | `notdiamond-claude`. Do not use the `claude` on PATH, which is Paradev's wrapper |
 | Claude binary | `claudeBinaryPath` in `~/.notdiamond/config.json` points at `~/.local/bin/claude`, so sessions don't go through Paradev's wrapper (set 2026-11-11) |
 | Model choice | Chosen per task from the list Claude reports through the SDK `initialize` request. Applied at launch with `--model` (Not Diamond needs none), never with `/model X` or `/effort X`, which save the user's default. Every launch is checked against the choice (`SessionStart`'s model, or the processes on a resume); there is no TUI fallback |
-| Effort | Chosen per task for every model, Not Diamond included; default `medium`. Every model gets it as `--effort`; for Not Diamond that's ready for effort tuning in the router. For now the router still picks effort itself on every turn: a review launched with `--effort medium` was routed to Opus at xhigh (2026-11-18). Changed 2026-11-17; before that, effort was greyed out for Not Diamond and never passed |
+| Effort | Chosen per task for every model, Not Diamond included; default `medium`. Every model gets it (`--effort`, or `--thinking` in Pi). Not Diamond picks each turn's effort itself, but reads the one it's given: `max` selects the λ that weighs quality over cost, every other level the account's default λ (checked 2026-12-29 in the proxy log's `lambdaVersion`). Changed 2026-11-17; before that, effort was greyed out for Not Diamond and never passed |
 | Reviewer context | An independent reviewer (`v r`, `v w`) first asks the task's author for a briefing: the problem, the solution and the decisions behind it (including what you decided in the conversation), and what was tested. It's a read-only headless fork of the author's session, as in ship drafting, so the live session is untouched. The reviewer gets it as the author's account to check against the code, not to trust (2026-11-18). Skipped for a task whose session never started, or with `godel-reviewer-ask-author` nil |
 | Paradev | Fully separate: do not read `.paradev/` config or import Paradev worktrees |
 | Name / prefix | `godel` / `godel-`, code in `lisp/godel/` |
@@ -353,10 +353,9 @@ value of `godel-model-options` (the table above).
 (ivy) with names and descriptions. Not Diamond is the default. Effort choices
 come from the selected model's `supportedEffortLevels`, and effort can be set
 for every model, Not Diamond included; the default is `medium`
-(`godel-default-effort`). For now the router still picks effort itself on
-every turn. Not Diamond gets the effort so that effort tuning in the router
-can use it when it lands. (Until 2026-11-17, effort was greyed out for Not
-Diamond and never passed.)
+(`godel-default-effort`). The router still picks each turn's effort itself, but
+`max` makes it weigh quality over cost; the levels below it are all the same to
+it. (Until 2026-11-17, effort was greyed out for Not Diamond and never passed.)
 
 Checked on 2026-11-17 with the `initialize` request (no model call): the
 wrapper passes `--effort` through on a Not Diamond launch (it only strips
@@ -366,7 +365,7 @@ wrapper passes `--effort` through on a Not Diamond launch (it only strips
 Checked on 2026-11-18 on a real turn: an independent review launched with
 `--effort medium` on Not Diamond was served as Opus at **xhigh** for all 16
 of its requests (proxy log: `routeSource` `server` once, then `reuse`,
-`clientEntrypoint` `sdk-cli`). So the router ignores the flag today, as
+`clientEntrypoint` `sdk-cli`). So the router ignored the flag below `max`, as
 expected. (The two briefing forks that ran beside it were routed to Haiku
 at medium, which fits either an ignored flag or a coincidence; only the
 review is conclusive.) The proxy log is shared by every session, so pick
@@ -414,7 +413,7 @@ launch from the chosen entry:
 
 | Chosen model | `--model` | `--effort` | `SessionStart` model must be |
 |---|---|---|---|
-| **Not Diamond** (`value` `notdiamond[1m]`) | none when fresh (the wrapper starts it on the router); `notdiamond[1m]` when resuming (`godel-agent-flags`, see below) | the task's effort (for now the router picks effort itself) | `notdiamond[1m]` |
+| **Not Diamond** (`value` `notdiamond[1m]`) | none when fresh (the wrapper starts it on the router); `notdiamond[1m]` when resuming (`godel-agent-flags`, see below) | the task's effort (only `max` changes what the router does) | `notdiamond[1m]` |
 | Any other entry | the entry's `value`, fresh or resumed | the task's effort | the entry's `resolvedModel` |
 
 Both get the environment without the pin variables, and the effort must be a

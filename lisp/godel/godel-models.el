@@ -81,8 +81,8 @@ Each entry is a plist with :value, :name, :description, :efforts and
 
 (defcustom godel-default-effort "medium"
   "Effort for new tasks and reviewers, on any model.
-Every model gets it as --effort.  For Not Diamond that is only a starting
-point: for now the router still picks the effort for each turn itself."
+Every model gets it.  Not Diamond picks the effort of each turn itself; there,
+\"max\" makes it weigh quality over cost, and every other level is the same."
   :group 'godel
   :type 'string)
 

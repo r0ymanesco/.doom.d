@@ -245,7 +245,8 @@ log without any sign of it."
 (defconst godel-pi--router-entry
   '(:value "anthropic/notdiamond" :name "Not Diamond" :harness pi
     :description "Routes each turn to the best model and effort"
-    ;; Pi only has the top two levels for models that map them.
+    ;; Until Pi has been asked: it has the top two levels only for models whose
+    ;; settings map them.
     :efforts ("low" "medium" "high")
     :resolved "anthropic/notdiamond"))
 
@@ -259,9 +260,17 @@ log without any sign of it."
 (defun godel-pi--entry (model)
   "The godel model entry for MODEL, an alist from Pi's model list."
   (let-alist model
-    (let ((value (concat .provider "/" .id)))
+    (let ((value (concat .provider "/" .id))
+          ;; A level mapped to null isn't supported, and the top two only are if
+          ;; they're mapped at all.
+          (efforts (and .reasoning
+                        (seq-filter (lambda (level)
+                                      (let ((mapped (assq (intern level) .thinkingLevelMap)))
+                                        (if mapped (cdr mapped)
+                                          (not (member level '("xhigh" "max"))))))
+                                    godel-effort-levels))))
       (if (godel-pi-router-p value)
-          (plist-put (plist-put (copy-sequence godel-pi--router-entry) :value value) :resolved value)
+          (append (list :value value :resolved value :efforts efforts) godel-pi--router-entry)
         ;; "Haiku 5.5", as Claude Code has it: the board's column is narrow.
         (list :value value :name (string-remove-prefix "Claude " .name) :harness 'pi
               :description
@@ -272,14 +281,7 @@ log without any sign of it."
                                (and .cost.input .cost.output
                                     (format "$%s in / $%s out per M tokens" .cost.input .cost.output))))
                " · ")
-              :efforts (and .reasoning
-                            ;; A level mapped to null isn't supported, and the top
-                            ;; two only are if they're mapped at all.
-                            (seq-filter (lambda (level)
-                                          (let ((mapped (assq (intern level) .thinkingLevelMap)))
-                                            (if mapped (cdr mapped)
-                                              (not (member level '("xhigh" "max"))))))
-                                        godel-effort-levels))
+              :efforts efforts
               :resolved value)))))
 
 (defun godel-pi-parse-models (output)
@@ -371,7 +373,8 @@ new list (or nil on failure)."
   "The launch settings for Pi model ENTRY with EFFORT, as a plist.
 Like `godel-models-launch-env''s, but without :env: that needs the keys, so
 it is made when the process starts (`godel-pi--env').  Not Diamond gets the
-effort too, as in Claude, but for now the router picks one for each turn."
+effort too, as in Claude: at \"max\" it weighs quality over cost, and below
+that it makes no difference."
   (cl-check-type effort (or null string))
   (let ((value (plist-get entry :value)))
     (list :harness 'pi

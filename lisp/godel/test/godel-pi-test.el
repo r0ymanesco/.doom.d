@@ -32,7 +32,8 @@
                (thinkingLevelMap . ((minimal . nil) (low . "low") (max . "max"))))
               ((id . "claude-haiku-4-5-20251001") (name . "Dated") (provider . "anthropic") (reasoning . t))
               ((id . "notdiamond") (name . "Not Diamond (routed)") (provider . "anthropic") (reasoning . t)
-               (contextWindow . 1000000) (cost . ((input . 0) (output . 0))))
+               (contextWindow . 1000000) (cost . ((input . 0) (output . 0)))
+               (thinkingLevelMap . ((xhigh . "xhigh") (max . "max"))))
               ((id . "gemini-3.5-flash") (name . "Gemini 3.5 Flash") (provider . "google") (reasoning . t)
                (contextWindow . 1048576) (thinkingLevelMap . ((xhigh . nil) (max . nil))))
               ((id . "gemini-4-argon") (name . "Retired") (provider . "google"))
@@ -72,6 +73,8 @@ Dated, special and retired ones are hidden."
                    '("low" "medium" "high")))
     (should (equal (godel-models-efforts (godel-models-find "anthropic/claude-haiku-5-5"))
                    '("low" "medium" "high" "max")))
+    (should (equal (godel-models-efforts (godel-models-find "anthropic/notdiamond"))
+                   godel-effort-levels))
     (should (equal (godel-models-efforts (godel-models-find "openai/gpt-5.4"))
                    '("low" "medium" "high")))
     (should (equal (plist-get (godel-models-find "anthropic/claude-haiku-5-5") :description)
@@ -95,7 +98,7 @@ Dated, special and retired ones are hidden."
           (should (equal (cadr (member "--extension" args)) godel-pi-extension))
           (should (file-exists-p godel-pi-extension))
           (dolist (flag '("--tools" "--approve" "--no-approve")) (should-not (member flag args))))
-        ;; The router gets it too, though it still picks the effort itself.
+        ;; The router gets it too: "max" makes it weigh quality over cost.
         (should (equal (cadr (member "--thinking" (args "anthropic/notdiamond"))) "high"))
         (should (member "--approve" (args "openai/gpt-5.4" 'approve)))
         (should (member "--no-approve" (args "openai/gpt-5.4" 'ignore)))

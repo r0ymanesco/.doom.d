@@ -115,8 +115,10 @@ or has a model mismatch.
 **Models.** Each task runs on one model and effort, chosen when you create
 it: **Not Diamond** (the default; the router picks a model for every turn)
 or a fixed model (Opus, Fable, Sonnet, Haiku…). Effort defaults to medium.
-Not Diamond is given the effort too, but for now the router still picks the
-effort for every turn itself. godel applies the choice when it starts the
+Not Diamond picks the effort of every turn itself, but the level you choose
+still matters: **max** makes it weigh quality over cost, so more complex prompts
+go to Opus. Every level below max is the same to it. (`SPC G l` shows it in the
+`lambda` column.) godel applies the choice when it starts the
 session and checks that the session really runs on the chosen model.
 
 ## A typical task
@@ -239,7 +241,7 @@ everywhere until you press `SPC G o` again.
 | `-b` | Base branch (completion over the repo's branches). Not shown for a chat |
 | `h` | Switch between Claude and Pi. The model goes back to that harness's default |
 | `-m` | Model, with descriptions (for Claude, the same list as its `/model`) |
-| `-e` | Effort (the levels the model supports; default medium). Not Diamond gets it too, though for now the router picks effort itself |
+| `-e` | Effort (the levels the model supports; default medium). For Not Diamond only max makes a difference: it weighs quality over cost |
 | `-p` | Permission mode (default: Claude's own). For Pi, only "read-only" on or off |
 | `c` | Compose the prompt in a buffer |
 | `RET` | Quick prompt in the minibuffer |
@@ -334,6 +336,10 @@ changes. It also has OpenAI and Gemini models.
    (`notdiamond-code-integrations`): copy `notdiamond-marker.ts` to
    `~/.pi/agent/extensions/` and `models.subscription.json` to
    `~/.pi/agent/models.json`. That file is also the right one with an API key.
+   For "max" effort to reach Not Diamond, its model entry there also needs
+   `"thinkingLevelMap": { "xhigh": "xhigh", "max": "max" }`, and
+   `"forceAdaptiveThinking": true` in its `"compat"`: otherwise Pi sends a token
+   budget, which the proxy doesn't read as an effort.
 4. `SPC G M` reads the keys and Pi's models. Repeat it after changing a key.
 
 If something is missing, the task's row says what when you start it.
@@ -346,7 +352,7 @@ If something is missing, the task's row says what when you start it.
 | Cost | your Claude login | billed per token to your API keys |
 | Claude models and Not Diamond | through the Not Diamond proxy | the same |
 | OpenAI and Gemini models | none | directly to the provider: no routing, and no `SPC G l` log |
-| Effort with Not Diamond | passed on; for now the router picks it itself | the same, with low, medium and high to choose from |
+| Effort with Not Diamond | passed on | the same, if `models.json` has the two settings in step 3 of the setup; without them "max" isn't offered and has no effect |
 | Messages from godel (`m`, feedback) | typed into its input box | handed over directly: a draft you're typing stays, and if Pi is busy they wait for the turn to end |
 | Interrupting | `SPC c e` | the same |
 | Trust | asked about every new repo | only asked if the repo has its own Pi settings, extensions or skills |

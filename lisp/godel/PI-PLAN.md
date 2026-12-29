@@ -60,7 +60,7 @@ starts and no others.
 | Start and resume | `--session-id`, then `--resume` | `--session-id` for both: it creates the session, or opens it if it exists |
 | Is there a conversation to resume? | the transcript file exists | the same test: Pi doesn't write the file until the first prompt |
 | Model | `--model VALUE` | `--model PROVIDER/ID` |
-| Effort | `--effort` | `--thinking`, with the same level names. Not Diamond gets it too, as in Claude, although its integration suggests leaving Pi's level alone: the router picks the effort itself, and routing was checked at two levels |
+| Effort | `--effort` | `--thinking`, with the same level names. For Not Diamond, `max` must reach the proxy as an effort by name to select the quality λ. By default Pi sends that model a token budget instead, so its `models.json` entry needs `thinkingLevelMap` for `xhigh` and `max`, and `forceAdaptiveThinking` (see `MANUAL.md`). The integration's own file doesn't have them yet |
 | Checking the model | `SessionStart`, or `/proc` on a resume | the extension always reports the model and the address its requests go to |
 | Sending a prompt | paste into the terminal, then Return | through the extension's socket |
 | Trust question | read from the screen | godel asks in the minibuffer, then passes `--approve` or `--no-approve`. Only needed when the repo has Pi's own project files (`.pi/` settings or extensions, or `.agents/skills`) |
