@@ -1277,50 +1277,338 @@ fixed widths instead (`my/claude-code-side-widths')."
        (ssh-deploy-add-menu)) ;; If you want menu-bar feature
 
 
-;; Show all persp workspaces in the tab bar (frame-level, appears once).
-;; Uses a single propertized string (recomputed every redisplay, so the active
-;; highlight follows reliably) rather than menu-items (which Emacs caches by key).
-;; Active workspace uses a background highlight so its width never changes.
+;; Show persp workspaces in the tab bar (frame-level, appears once).
+;; Uses responsive truncation down to `my/tab-bar-min-label-width', then
+;; switches to a scrollable subset centered on the active workspace so the
+;; bar never wraps onto a second line.
+;; Active tab styling uses a zero-width display marker because Emacs compares
+;; tab-bar content with `equal' (ignoring text properties).
+
+(defvar my/tab-bar-active-max-width 32
+  "Maximum label width (in columns) for the active workspace tab.")
+
+(defvar my/tab-bar-inactive-max-width 24
+  "Maximum label width (in columns) for inactive tabs when all tabs fit.")
+
+(defvar my/tab-bar-min-label-width 10
+  "Minimum label width before switching to the scrollable subset.")
+
+(defvar my/tab-bar-viewport-label-width 18
+  "Maximum label width for inactive tabs in the scrollable subset.")
+
+(defface my/tab-bar-index-active
+  '((t :inherit tab-bar-tab :foreground "#bd93f9" :weight normal))
+  "Face for the workspace number on the active tab.")
+
+(defface my/tab-bar-index-inactive
+  '((t :inherit tab-bar-tab-inactive :foreground "#6272a4"))
+  "Face for the workspace number on inactive tabs.")
+
+(defface my/tab-bar-separator
+  '((t :inherit tab-bar :foreground "#373844"))
+  "Face for the vertical divider between inactive tabs.")
+
+(defface my/tab-bar-overflow
+  '((t :inherit tab-bar-tab-inactive :foreground "#bd93f9" :weight semi-bold))
+  "Face for clickable overflow indicators at the edges of the tab bar.")
+
+(custom-set-faces!
+  '(tab-bar
+    :background "#1e2029" :foreground "#6272a4" :height 0.92
+    :box (:line-width (0 . 2) :color "#1e2029"))
+  '(tab-bar-tab
+    :background "#282a36" :foreground "#f8f8f2" :weight bold
+    :overline "#bd93f9"
+    :box (:line-width (0 . 2) :color "#282a36"))
+  '(tab-bar-tab-inactive
+    :background "#1e2029" :foreground "#8b93b3" :weight normal
+    :overline nil
+    :box (:line-width (0 . 2) :color "#1e2029"))
+  '(tab-bar-tab-highlight
+    :background "#2f3241" :foreground "#f8f8f2"
+    :box (:line-width (0 . 2) :color "#2f3241")))
+
+(defun my/tab-bar--workspace-label (name)
+  "Display label for workspace NAME.
+Uses the Godel task's `:title' when available, otherwise strips a
+trailing 4-hex-digit slug suffix."
+  (let ((task (and (fboundp 'godel-task-by-slug) (godel-task-by-slug name))))
+    (cond
+     ((and task (stringp (plist-get task :title))
+           (not (string-empty-p (plist-get task :title))))
+      (plist-get task :title))
+     ((string-match "\\`\\(.+\\)-[0-9a-f]\\{4\\}\\'" name)
+      (match-string 1 name))
+     (t name))))
+
+(defun my/tab-bar--truncate (str max-width)
+  "Truncate STR to fit within MAX-WIDTH columns, appending \"…\" if shortened."
+  (cond
+   ((<= max-width 0) "")
+   ((<= (string-width str) max-width) str)
+   ((= max-width 1) "…")
+   (t (truncate-string-to-width str max-width nil nil "…"))))
+
+(defun my/tab-bar--water-fill (desired budget)
+  "Allocate BUDGET columns across DESIRED widths, preserving shorter labels."
+  (let ((total (apply #'+ desired)))
+    (cond
+     ((null desired) nil)
+     ((<= budget 0) (make-list (length desired) 0))
+     ((<= total budget) (copy-sequence desired))
+     (t
+      (let* ((sorted (sort (copy-sequence desired) #'<))
+             (rem (length sorted))
+             (left budget)
+             (cap 0)
+             (extra 0))
+        (while (and sorted (<= (* (car sorted) rem) left))
+          (setq left (- left (car sorted))
+                rem (1- rem)
+                sorted (cdr sorted)))
+        (when (> rem 0)
+          (setq cap (/ left rem)
+                extra (% left rem)))
+        (mapcar (lambda (d)
+                  (if (<= d cap)
+                      d
+                    (+ cap (if (> extra 0)
+                               (progn (setq extra (1- extra)) 1)
+                             0))))
+                desired))))))
+
+(defun my/tab-bar--overflow-badge (hidden-items)
+  "Return the highest-priority actionable badge (● or ✓) among HIDDEN-ITEMS."
+  (or (cl-loop for item in hidden-items
+               for b = (plist-get item :badge)
+               when (string= b "●") return b)
+      (cl-loop for item in hidden-items
+               for b = (plist-get item :badge)
+               when (string= b "✓") return b)
+      ""))
+
+(defun my/tab-bar--overflow-width (side hidden-items)
+  "Display width of the overflow indicator for SIDE (`left' or `right')."
+  (let* ((count (length hidden-items))
+         (badge (my/tab-bar--overflow-badge hidden-items))
+         (badge-part (if (> (length badge) 0) (concat " " badge) "")))
+    (string-width
+     (if (eq side 'left)
+         (format " ‹ +%d%s " count badge-part)
+       (format " +%d%s › " count badge-part)))))
+
+(defun my/tab-bar--render-overflow (side hidden-items)
+  "Render clickable overflow indicator for SIDE (`left' or `right')."
+  (let* ((count (length hidden-items))
+         (badge (my/tab-bar--overflow-badge hidden-items))
+         (badge-part (if (> (length badge) 0) (concat " " badge) ""))
+         (target (plist-get (if (eq side 'left)
+                                (car (last hidden-items))
+                              (car hidden-items))
+                            :name))
+         (text (if (eq side 'left)
+                   (format " ‹ +%d%s " count badge-part)
+                 (format " +%d%s › " count badge-part)))
+         (tooltip (format "Hidden workspaces to the %s (click to switch to %s):\n%s"
+                          (if (eq side 'left) "left" "right")
+                          target
+                          (mapconcat (lambda (it)
+                                       (format "%d %s" (plist-get it :index) (plist-get it :name)))
+                                     hidden-items "\n")))
+         (keymap (let ((m (make-sparse-keymap)))
+                   (define-key m [tab-bar mouse-1]
+                     (lambda (_e) (interactive "e") (persp-switch target)))
+                   m)))
+    (setq text (propertize text
+                           'face 'my/tab-bar-overflow
+                           'mouse-face 'tab-bar-tab-highlight
+                           'help-echo tooltip
+                           'keymap keymap))
+    (when-let* ((bface (and (> (length badge) 0) (get-text-property 0 'face badge)))
+                (pos (string-search badge text)))
+      (add-face-text-property pos (+ pos (length badge)) bface nil text))
+    text))
+
+(defun my/tab-bar--render-tab (item label-width)
+  "Render a single workspace tab for ITEM with its label capped at LABEL-WIDTH."
+  (let* ((idx (plist-get item :index))
+         (name (plist-get item :name))
+         (label (my/tab-bar--truncate (plist-get item :label) label-width))
+         (badge (plist-get item :badge))
+         (active (plist-get item :active))
+         (tab-face (if active 'tab-bar-tab 'tab-bar-tab-inactive))
+         (idx-face (if active 'my/tab-bar-index-active 'my/tab-bar-index-inactive))
+         (idx-str (number-to-string idx))
+         (has-badge (> (length badge) 0))
+         (tooltip (if (string= label name)
+                      (format "Switch to workspace %s" name)
+                    (format "Switch to workspace %s\n(%s)" (plist-get item :label) name)))
+         (keymap (let ((m (make-sparse-keymap)))
+                   (define-key m [tab-bar mouse-1]
+                     (lambda (_e) (interactive "e") (persp-switch name)))
+                   m))
+         ;; Invisible 0-width marker on the active tab so `equal' detects active
+         ;; tab changes even though face properties are ignored by tab-bar redisplay.
+         (marker (if active (propertize "." 'display "") ""))
+         (parts (list
+                 marker
+                 (propertize " " 'face tab-face)
+                 (propertize idx-str 'face idx-face)
+                 (propertize (if (string-empty-p label) "" (concat " " label)) 'face tab-face)
+                 (if has-badge
+                     (let ((b (propertize (concat " " badge) 'face tab-face)))
+                       (when-let* ((bface (get-text-property 0 'face badge)))
+                         (add-face-text-property 1 (length b) bface nil b))
+                       b)
+                   "")
+                 (propertize " " 'face tab-face)))
+         (text (apply #'concat parts)))
+    (add-text-properties 0 (length text)
+                         (list 'mouse-face 'tab-bar-tab-highlight
+                               'help-echo tooltip
+                               'keymap keymap)
+                         text)
+    text))
+
+(defun my/tab-bar--compute-layout (items budget)
+  "Compute visible slice and label widths for ITEMS within BUDGET columns.
+Returns a plist (:start L :end R :widths VECTOR)."
+  (let* ((n (length items))
+         (active-pos (or (cl-position-if (lambda (it) (plist-get it :active)) items) 0))
+         (active-item (nth active-pos items))
+         (active-desired (min (string-width (plist-get active-item :label))
+                              my/tab-bar-active-max-width))
+         ;; Separator count for full list: 1 between adjacent inactive tabs.
+         (full-seps (cl-loop for i from 0 below (1- n)
+                             count (and (/= i active-pos) (/= (1+ i) active-pos))))
+         (full-fixed (cl-loop for it in items sum (plist-get it :fixed-width)))
+         (inactive-indices (cl-loop for i from 0 below n unless (= i active-pos) collect i))
+         (inactive-desired (mapcar (lambda (i)
+                                     (min (string-width (plist-get (nth i items) :label))
+                                          my/tab-bar-inactive-max-width))
+                                   inactive-indices))
+         (avail-inactive (- budget full-fixed full-seps active-desired))
+         (stage1-alloc (and (>= avail-inactive 0)
+                            (my/tab-bar--water-fill inactive-desired avail-inactive)))
+         (stage1-ok
+          (or (= n 1)
+              (and stage1-alloc
+                   (cl-every (lambda (des alloc)
+                               (if (< des my/tab-bar-min-label-width)
+                                   (>= alloc des)
+                                 (>= alloc my/tab-bar-min-label-width)))
+                             inactive-desired stage1-alloc)))))
+    (if stage1-ok
+        (let ((widths (make-vector n 0)))
+          (aset widths active-pos (max 1 (min active-desired
+                                              (- budget full-fixed full-seps
+                                                 (apply #'+ (or stage1-alloc '(0)))))))
+          (cl-loop for i in inactive-indices
+                   for w in stage1-alloc
+                   do (aset widths i w))
+          (list :start 0 :end (1- n) :widths widths))
+      ;; Stage 2: scrollable subset centered on the active workspace.
+      (let* ((widths (make-vector n 0))
+             (left active-pos)
+             (right active-pos))
+        (dotimes (i n)
+          (let ((cap (if (= i active-pos)
+                         my/tab-bar-active-max-width
+                       my/tab-bar-viewport-label-width)))
+            (aset widths i (min (string-width (plist-get (nth i items) :label)) cap))))
+        (cl-flet ((range-width (l r)
+                    (let ((w 0))
+                      (when (> l 0)
+                        (setq w (+ w (my/tab-bar--overflow-width 'left (cl-subseq items 0 l))))
+                        (unless (= l active-pos) (setq w (1+ w))))
+                      (cl-loop for i from l to r do
+                               (setq w (+ w (plist-get (nth i items) :fixed-width) (aref widths i)))
+                               (when (and (< i r) (/= i active-pos) (/= (1+ i) active-pos))
+                                 (setq w (1+ w))))
+                      (when (< r (1- n))
+                        (unless (= r active-pos) (setq w (1+ w)))
+                        (setq w (+ w (my/tab-bar--overflow-width 'right (cl-subseq items (1+ r))))))
+                      w)))
+          (let ((expand-left t)
+                (can-left (> left 0))
+                (can-right (< right (1- n))))
+            (while (or can-left can-right)
+              (cond
+               ((and expand-left can-left)
+                (if (<= (range-width (1- left) right) budget)
+                    (progn (setq left (1- left)
+                                 can-left (> left 0)))
+                  (setq can-left nil))
+                (setq expand-left nil))
+               (can-right
+                (if (<= (range-width left (1+ right)) budget)
+                    (progn (setq right (1+ right)
+                                 can-right (< right (1- n))))
+                  (setq can-right nil))
+                (setq expand-left t))
+               (can-left
+                (if (<= (range-width (1- left) right) budget)
+                    (progn (setq left (1- left)
+                                 can-left (> left 0)))
+                  (setq can-left nil))))))
+          ;; Extreme narrow frame: shrink active tab so even 1 tab + overflow fits.
+          (let ((excess (- (range-width left right) budget)))
+            (when (> excess 0)
+              (aset widths active-pos (max 1 (- (aref widths active-pos) excess))))))
+        (list :start left :end right :widths widths)))))
+
 (defun my/tab-bar-workspaces ()
-  "Tab bar string showing all persp-mode workspaces, highlighting the active one."
+  "Tab bar string showing persp-mode workspaces without wrapping."
   (when (and (bound-and-true-p persp-mode)
              (fboundp 'persp-names)
              (fboundp 'get-current-persp)
              (fboundp 'safe-persp-name))
     (let* ((current (safe-persp-name (get-current-persp)))
            (names (cl-remove persp-nil-name (persp-names) :test #'string=)))
-      (mapconcat
-       (lambda (pair)
-         (let* ((i (car pair))
-                (name (cdr pair))
-                (active (string= name current))
-                (n name)
-                ;; godel task workspaces get a coloured state badge (● needs you,
-                ;; ◐ working, ✓ review).
-                (badge (if (fboundp 'godel-workspace-badge) (godel-workspace-badge name) ""))
-                (badge-start (1+ (length (format "%d:%s" i name))))
-                ;; The active marker MUST differ in characters (not just face):
-                ;; the tab-bar redisplay compares content with `equal', which
-                ;; ignores text properties, so a face-only change is never drawn.
-                (text (if active
-                          (format "▎%d:%s%s ▎" i name badge)
-                        (format " %d:%s%s " i name badge))))
-           (setq text
-                 (propertize
-                  text
-                  'face (if active 'tab-bar-tab 'tab-bar-tab-inactive)
-                  'mouse-face 'tab-bar-tab-highlight
-                  'help-echo (format "Switch to workspace %s" n)
-                  'keymap (let ((m (make-sparse-keymap)))
-                            (define-key m [tab-bar mouse-1]
-                              (lambda (_e) (interactive "e") (persp-switch n)))
-                            m)))
-           ;; Layer the badge's colour over the tab face set just above.
-           (when-let* ((face (and (> (length badge) 0) (get-text-property 0 'face badge))))
-             (add-face-text-property badge-start (+ badge-start (length badge)) face nil text))
-           text))
-       (cl-loop for n in names for i from 1 collect (cons i n))
-       (propertize " " 'face 'tab-bar)))))
+      (when names
+        (let* ((items
+                (cl-loop for name in names
+                         for idx from 1
+                         for label = (my/tab-bar--workspace-label name)
+                         for badge = (if (fboundp 'godel-workspace-badge)
+                                         (godel-workspace-badge name)
+                                       "")
+                         for active = (string= name current)
+                         for fixed = (+ 3
+                                        (length (number-to-string idx))
+                                        (if (> (length badge) 0)
+                                            (1+ (string-width badge))
+                                          0))
+                         collect (list :index idx
+                                       :name name
+                                       :label label
+                                       :badge badge
+                                       :active active
+                                       :fixed-width fixed)))
+               (budget (max 20 (- (frame-width) 2)))
+               (layout (my/tab-bar--compute-layout items budget))
+               (start (plist-get layout :start))
+               (end (plist-get layout :end))
+               (widths (plist-get layout :widths))
+               (n (length items))
+               (sep (propertize "│" 'face 'my/tab-bar-separator))
+               (parts nil))
+          (when (> start 0)
+            (push (my/tab-bar--render-overflow 'left (cl-subseq items 0 start)) parts)
+            (unless (plist-get (nth start items) :active)
+              (push sep parts)))
+          (cl-loop for i from start to end
+                   for it = (nth i items)
+                   do (push (my/tab-bar--render-tab it (aref widths i)) parts)
+                   when (and (< i end)
+                             (not (plist-get it :active))
+                             (not (plist-get (nth (1+ i) items) :active)))
+                   do (push sep parts))
+          (when (< end (1- n))
+            (unless (plist-get (nth end items) :active)
+              (push sep parts))
+            (push (my/tab-bar--render-overflow 'right (cl-subseq items (1+ end))) parts))
+          (apply #'concat (nreverse parts)))))))
 
 (setq tab-bar-format '(my/tab-bar-workspaces)
       tab-bar-show t
