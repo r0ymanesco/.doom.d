@@ -868,7 +868,97 @@ fixed widths instead (`my/claude-code-side-widths')."
   (add-hook 'markdown-mode-hook
             (lambda ()
               (markdown-toggle-markup-hiding 1)
-              (markdown-toggle-inline-images))))
+              (markdown-toggle-inline-images)))
+  (map! :map (markdown-mode-map gfm-mode-map)
+        :localleader
+        :desc "ETAF live split preview" "v" #'etaf-md-preview
+        :desc "ETAF reader view"        "V" #'etaf-md-open
+        (:prefix ("t" . "toggle")
+         :desc "Auto ETAF reader"       "v" #'+etaf-md-auto-mode)))
+
+(map! :leader :prefix "o" :desc "Markdown reader (ETAF)" "m" #'etaf-md-open)
+(set-popup-rule! "^\\*ETAF \\(?:Markdown\\|Outline\\)" :ignore t)
+
+(after! etaf
+  (setopt etaf-direction-scheme 'vim
+          etaf-key-palette-open ";"
+          etaf-key-standard-actions
+          '((:refresh . "R")
+            (:theme   . "T")
+            (:search  . "/")
+            (:close   . "q")
+            (:palette . ";")
+            (:actions . "."))))
+
+(use-package! etaf-md
+  :commands (etaf-md-open etaf-md-preview)
+  :config
+  (setopt etaf-md-keys
+          '(("n" etaf-md-next-heading "Next heading")
+            ("p" etaf-md-previous-heading "Previous heading")
+            ("J" etaf-md-goto-heading "Jump to heading")
+            ("c" etaf-md-toggle-toc "Toggle table of contents")
+            ("S" etaf-md-toggle-spoilers "Toggle spoilers")
+            ("K" etaf-md-preview-link "Preview link or symbol at point")
+            ("e" etaf-md-goto-source "Jump to source line")
+            ("o" etaf-md-goto-source "Jump to source line")
+            ("v" etaf-md-toggle-split "Toggle live split view")
+            ("f" etaf-md-follow-scroll "Toggle scroll follow")
+            (:refresh etaf-md-reload "Reload document")
+            (:theme etaf-md-cycle-theme "Cycle theme")
+            ("[" etaf-md-narrower "Narrow reading column")
+            ("]" etaf-md-wider "Widen reading column")
+            (:close etaf-md-close "Close preview"))))
+
+(defun +etaf-md--eligible-buffer-p (&optional buffer)
+  "Return non-nil if BUFFER visits a local, readable, non-empty Markdown file."
+  (and (buffer-live-p (or buffer (current-buffer)))
+       (with-current-buffer (or buffer (current-buffer))
+         (and (derived-mode-p 'markdown-mode 'markdown-ts-mode)
+              (not (derived-mode-p 'godel-compose-mode))
+              buffer-file-name
+              (not (file-remote-p buffer-file-name))
+              (file-readable-p buffer-file-name)
+              (> (buffer-size) 0)))))
+
+(defun +etaf-md--schedule-auto-open (&rest _)
+  "Open the visited Markdown buffer in `etaf-md-open' after the command settles."
+  (when (and +etaf-md-auto-mode
+             (not noninteractive)
+             (not (memq this-command '(godel-review-list-visit)))
+             (+etaf-md--eligible-buffer-p))
+    (let ((buf (current-buffer))
+          (win (selected-window)))
+      (when (eq (window-buffer win) buf)
+        (run-at-time
+         0 nil
+         (lambda ()
+           (when (and +etaf-md-auto-mode
+                      (+etaf-md--eligible-buffer-p buf)
+                      (window-live-p win)
+                      (eq (window-buffer win) buf))
+             (let ((prev-win (selected-window)))
+               (select-window win 'norecord)
+               (unwind-protect
+                   (etaf-md-open (buffer-file-name buf))
+                 (when (and (not (eq prev-win win))
+                            (window-live-p prev-win))
+                   (select-window prev-win 'norecord)))))))))))
+
+(define-minor-mode +etaf-md-auto-mode
+  "Automatically open existing Markdown files in `etaf-md-open' when visited."
+  :global t
+  :init-value nil
+  (if +etaf-md-auto-mode
+      (progn
+        (dolist (fn '(find-file find-file-other-window find-file-other-frame))
+          (advice-add fn :after #'+etaf-md--schedule-auto-open))
+        (add-hook 'server-visit-hook #'+etaf-md--schedule-auto-open))
+    (dolist (fn '(find-file find-file-other-window find-file-other-frame))
+      (advice-remove fn #'+etaf-md--schedule-auto-open))
+    (remove-hook 'server-visit-hook #'+etaf-md--schedule-auto-open)))
+
+(+etaf-md-auto-mode 1)
 
 ;; Ranger
 ;; (ranger-override-dired-mode t)

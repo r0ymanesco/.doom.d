@@ -28,6 +28,49 @@
 (package! exec-path-from-shell)
 (package! claude-code-ide
   :recipe (:host github :repo "manzaltu/claude-code-ide.el"))
+
+;; ETAF framework (shared clone of emacs-taf/etaf) & etaf-md Markdown viewer
+(package! ecss
+  :recipe (:host github :repo "emacs-taf/etaf" :local-repo "etaf"
+           :files ("packages/ecss/ecss.el"
+                   ("lisp" "packages/ecss/lisp/*.el"))))
+(package! ekp
+  :recipe (:host github :repo "emacs-taf/etaf" :local-repo "etaf"
+           :files ("packages/ekp/ekp.el"
+                   ("lisp" "packages/ekp/lisp/*.el")
+                   ("dictionaries" "packages/ekp/dictionaries/*")
+                   ("native" "packages/ekp/native/manifest.json"))))
+(package! ebox
+  :recipe (:host github :repo "emacs-taf/etaf" :local-repo "etaf"
+           :files ("packages/ebox/ebox.el"
+                   ("lisp" "packages/ebox/lisp/*.el"))))
+(package! etaf
+  :recipe (:host github :repo "emacs-taf/etaf" :local-repo "etaf"
+           :files ("packages/etaf/etaf.el"
+                   ("lisp" "packages/etaf/lisp/*.el")
+                   ("design" "packages/etaf/design/*"))))
+(package! etaf-ui
+  :recipe (:host github :repo "emacs-taf/etaf" :local-repo "etaf"
+           :files ("packages/etaf-ui/etaf-ui.el"
+                   ("lisp" "packages/etaf-ui/lisp/*.el"))))
+(package! etaf-media
+  :recipe (:host github :repo "emacs-taf/etaf" :local-repo "etaf"
+           :files ("packages/etaf-media/etaf-media.el"
+                   ("lisp" "packages/etaf-media/lisp/*.el")
+                   ("native" "packages/etaf-media/native/manifest.json"))))
+(package! etaf-doc
+  :recipe (:host github :repo "emacs-taf/etaf" :local-repo "etaf"
+           :files ("packages/etaf-doc/etaf-doc.el"
+                   ("lisp" "packages/etaf-doc/lisp/*.el")
+                   ("native" "packages/etaf-doc/native/manifest.json"))))
+(package! etaf-install
+  :recipe (:host github :repo "emacs-taf/etaf" :local-repo "etaf"
+           :files ("packages/etaf-install/etaf-install.el"
+                   ("lisp" "packages/etaf-install/lisp/*.el"))))
+(package! etaf-md
+  :recipe (:host github :repo "emacs-taf/etaf-md"
+           :files ("etaf-md.el"
+                   ("lisp" "lisp/*.el"))))
 ;;(package! poetry)
 ;;(package! emacs-highlight-indent-guides)
 ;;(package! elfeed)
