@@ -873,7 +873,7 @@ fixed widths instead (`my/claude-code-side-widths')."
         :localleader
         :desc "ETAF live split preview" "v" #'etaf-md-preview
         :desc "ETAF reader view"        "V" #'etaf-md-open
-        (:prefix ("t" . "toggle")
+        (:prefix "t"
          :desc "Auto ETAF reader"       "v" #'+etaf-md-auto-mode)))
 
 (map! :leader :prefix "o" :desc "Markdown reader (ETAF)" "m" #'etaf-md-open)
