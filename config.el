@@ -1312,21 +1312,23 @@ fixed widths instead (`my/claude-code-side-widths')."
   '((t :inherit tab-bar-tab-inactive :foreground "#bd93f9" :weight semi-bold))
   "Face for clickable overflow indicators at the edges of the tab bar.")
 
+(defface my/tab-bar-highlight
+  '((t :inherit tab-bar-tab-inactive :background "#2f3241" :foreground "#f8f8f2"
+       :box (:line-width (-1 . 2) :color "#2f3241")))
+  "Face applied when hovering over a workspace tab or overflow button.")
+
 (custom-set-faces!
   '(tab-bar
     :background "#1e2029" :foreground "#6272a4" :height 0.92
-    :box (:line-width (0 . 2) :color "#1e2029"))
+    :box (:line-width (-1 . 2) :color "#1e2029"))
   '(tab-bar-tab
     :background "#282a36" :foreground "#f8f8f2" :weight bold
     :overline "#bd93f9"
-    :box (:line-width (0 . 2) :color "#282a36"))
+    :box (:line-width (-1 . 2) :color "#282a36"))
   '(tab-bar-tab-inactive
     :background "#1e2029" :foreground "#8b93b3" :weight normal
     :overline nil
-    :box (:line-width (0 . 2) :color "#1e2029"))
-  '(tab-bar-tab-highlight
-    :background "#2f3241" :foreground "#f8f8f2"
-    :box (:line-width (0 . 2) :color "#2f3241")))
+    :box (:line-width (-1 . 2) :color "#1e2029")))
 
 (defun my/tab-bar--workspace-label (name)
   "Display label for workspace NAME.
@@ -1421,7 +1423,7 @@ trailing 4-hex-digit slug suffix."
                    m)))
     (setq text (propertize text
                            'face 'my/tab-bar-overflow
-                           'mouse-face 'tab-bar-tab-highlight
+                           'mouse-face 'my/tab-bar-highlight
                            'help-echo tooltip
                            'keymap keymap))
     (when-let* ((bface (and (> (length badge) 0) (get-text-property 0 'face badge)))
@@ -1464,7 +1466,7 @@ trailing 4-hex-digit slug suffix."
                  (propertize " " 'face tab-face)))
          (text (apply #'concat parts)))
     (add-text-properties 0 (length text)
-                         (list 'mouse-face 'tab-bar-tab-highlight
+                         (list 'mouse-face 'my/tab-bar-highlight
                                'help-echo tooltip
                                'keymap keymap)
                          text)
