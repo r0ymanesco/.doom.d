@@ -178,7 +178,7 @@ REPO is the repository to use for the latter; see `godel-new-project-task'."
   (interactive)
   (let ((args (godel-new--args)) (repo godel-new--repo))
     (godel-compose repo 'task
-                   (format "New %s (%s) · first line = title"
+                   (format "New %s (%s) · first line also sets title"
                            (if (godel-task-chat-root-p repo) "chat" "task")
                            (godel-models-label (godel-models-find (plist-get args :model))))
                    (lambda (text) (godel-new--create repo args text)))))
@@ -199,13 +199,12 @@ REPO is the repository to use for the latter; see `godel-new-project-task'."
           (random #x10000) (random #x10000) (random #x10000)))
 
 (defun godel-new--split (text)
-  "Split TEXT into (TITLE . PROMPT).  The first line is the title.
-If there is nothing after it, the title is also the prompt."
-  (let* ((lines (split-string (string-trim text) "\n"))
-         (title (string-trim (string-remove-prefix "#" (car lines))))
-         (rest (string-trim (string-join (cdr lines) "\n"))))
+  "Return (TITLE . PROMPT) with the first line of TEXT included in both."
+  (let* ((prompt (string-trim text))
+         (first-line (substring prompt 0 (string-search "\n" prompt)))
+         (title (string-trim (string-remove-prefix "#" first-line))))
     (cons (if (> (length title) 60) (concat (substring title 0 59) "…") title)
-          (if (string-empty-p rest) (string-trim (car lines)) rest))))
+          prompt)))
 
 (defun godel-new--create (repo args text)
   "Create the task in REPO from transient ARGS and prompt TEXT, then start it."

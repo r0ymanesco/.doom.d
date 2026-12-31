@@ -3765,7 +3765,11 @@ in Claude's window, nor in a new frame (every other window is dedicated)."
         (godel-compose--close nil)))))
 
 (ert-deftest godel-test-new-split ()
-  (should (equal (godel-new--split "Fix login\n\nDetails here") '("Fix login" . "Details here")))
+  (let ((text "Fix login\n\n    Details here"))
+    (should (equal (godel-new--split text) (cons "Fix login" text))))
+  (let ((text (concat "# " (make-string 80 ?a) "\nDetails")))
+    (should (equal (godel-new--split text)
+                   (cons (concat (make-string 59 ?a) "…") text))))
   (should (equal (godel-new--split "# Just a title") '("Just a title" . "# Just a title")))
   (should (string-match-p "\\`[0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-4[0-9a-f]\\{3\\}-[89ab][0-9a-f]\\{3\\}-[0-9a-f]\\{12\\}\\'"
                           (godel-new--uuid))))
@@ -3831,7 +3835,7 @@ and starts Claude there, without git; it is saved and found like any task."
       (let* ((chat (car started)) (folder (plist-get chat :worktree)) (id (plist-get chat :id)))
         (should (= (length started) 1))
         (should (godel-task-chat-p chat))
-        (should (equal (plist-get chat :pending-prompt) "What is X?"))
+        (should (equal (plist-get chat :pending-prompt) "Ask about X\nWhat is X?"))
         (should-not (plist-get chat :branch))
         (should (file-directory-p folder))
         (should (directory-empty-p folder))

@@ -123,8 +123,8 @@ session and checks that the session really runs on the chosen model.
 
 ## A typical task
 
-1. `SPC G n`, press `p` (project), then `c` (compose), write the title on the
-   first line and the prompt below it, `:wq`. You stay where you are; the task
+1. `SPC G n`, press `p` (project), then `c` (compose), write your prompt,
+   then submit with `:wq`. You stay where you are; the task
    appears on the board as setting up, then working.
 2. `SPC G a` shows the board. When the task turns **needs review** (and you
    get a notification), `RET` opens it: the sidebar on the far left, and the
@@ -247,7 +247,7 @@ everywhere until you press `SPC G o` again.
 | `RET` | Quick prompt in the minibuffer |
 
 **In the compose buffer,** the first line is the title (it also names the
-branch and workspace); the rest is the prompt. A single line is both. `:wq`
+branch and workspace). The agent receives the entire prompt, including the first line. `:wq`
 creates the task, `:q!` cancels; a cancelled prompt is offered back next
 time.
 

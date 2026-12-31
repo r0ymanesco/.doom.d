@@ -662,7 +662,7 @@ badge's icon and a `⇡` for a PR (coloured like the board's `#N`).
    mode. Actions: `c` compose, `RET`
    quick prompt in the minibuffer.
 2. **Compose buffer**. The first line is the title (it becomes the branch
-   slug); the rest is the prompt. With only one line, it's both. The prompt
+   slug) and remains part of the prompt. The prompt
    is saved on the task (`:prompt`) for reviewers.
 3. On submit everything runs asynchronously and you **stay where you are**:
    the task shows as *setting-up*, then `git worktree add -b godel/<slug>`,
